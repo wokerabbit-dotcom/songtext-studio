@@ -180,6 +180,37 @@ test('Zählzeiten-Beschriftung', () => {
   assert.equal([0, 1, 2, 3].map((c) => C.countLabel(c, 12)).join(' '), '1 tri let 2');
 });
 
+test('Reihenfolge: folgende Silben rutschen nach hinten', () => {
+  const r = C.orderPositions([0, 6, 12, 18], 0, -96, 186, 6);
+  assert.deepEqual(Array.from(r), [0, 6, 12, 18]);
+  const moved = [30, 6, 12, 18];   // Silbe 0 nach hinten gezogen
+  assert.deepEqual(Array.from(C.orderPositions(moved, 0, -96, 186, 6)), [30, 36, 42, 48]);
+});
+test('Reihenfolge: vorherige Silben weichen nach vorn aus', () => {
+  assert.deepEqual(Array.from(C.orderPositions([0, 6, 12, 2], 3, -96, 186, 6)), [-16, -10, -4, 2]);
+  // Silbe 2 nach ganz vorn gezogen: die beiden davor müssen nach vorn, stoßen an den Rand 0 → alles rückt nach
+  assert.deepEqual(Array.from(C.orderPositions([24, 30, 6, 40], 2, 0, 90, 6)), [0, 6, 12, 40]);
+  const r = C.orderPositions([24, 30, 6, 40], 2, 0, 90, 6);
+  assert.ok(C.isOrdered(r), 'geordnet: ' + Array.from(r));
+  assert.equal(r[2] >= 0, true);
+});
+test('Reihenfolge: ungesetzte Silben bleiben ungesetzt, Ränder werden eingehalten', () => {
+  const r = C.orderPositions([0, null, 10, 12, null, 90], 2, 0, 90, 6);
+  assert.equal(r[1], null); assert.equal(r[4], null);
+  assert.ok(C.isOrdered(r));
+  const full = C.orderPositions([84, 86, 88, 90], 0, 0, 90, 6);
+  assert.deepEqual(Array.from(full), [72, 78, 84, 90]);
+});
+test('Auftakt und Überhang: erlaubter Bereich', () => {
+  assert.deepEqual({ ...C.lineRange(1, 16) }, { min: -96, max: 186 });
+  assert.deepEqual({ ...C.lineRange(2, 8) }, { min: -96, max: 276 });
+});
+test('Gewürfelte Zeile reparieren', () => {
+  assert.equal(C.isOrdered([0, 12, 6]), false);
+  assert.deepEqual(Array.from(C.sortPositions([0, 12, 6, null, 6], 6)), [0, 6, 6 + 6, null, 12 + 6]);
+  assert.ok(C.isOrdered(C.sortPositions([30, 0, 30, 12], 6)));
+});
+
 console.log('Abgleich beim Bearbeiten');
 let n = 0;
 const id = () => 'id' + (n++);

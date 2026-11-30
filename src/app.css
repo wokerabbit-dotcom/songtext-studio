@@ -412,3 +412,12 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
 .cvals { margin-top: 10px; }
 .cbarno { align-self: center; font-weight: 700; min-width: 70px; text-align: center; }
 .adjval { font-family: var(--mono); min-width: 64px; text-align: center; }
+
+/* ================= Auftakt & Überhang ================= */
+.grid-main { display: flex; flex-direction: column; gap: 4px; }
+.gx { display: none; flex-direction: column; gap: 2px; padding: 4px; border-radius: 8px; border: 1px dashed var(--line2);
+  background: repeating-linear-gradient(135deg, transparent, transparent 6px, color-mix(in srgb, var(--line) 35%, transparent) 6px, color-mix(in srgb, var(--line) 35%, transparent) 12px); }
+.gx.used, .lcard.drop-active .gx, .lcard.show-ext .gx { display: flex; }
+.gx-label { font-size: 11px; font-weight: 700; color: var(--fg3); padding: 0 2px 2px; }
+.gx .cell { min-height: 32px; opacity: .9; }
+.lcard.drop-active .gx { border-color: var(--acc); }

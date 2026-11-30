@@ -520,6 +520,65 @@
     return res;
   }
 
+  /** Erlaubter Bereich für Silben einer Zeile in Ticks: ein Takt Auftakt davor, ein Takt Überhang danach. */
+  function lineRange(bars, sub) { return { min: -TICKS, max: (bars || 1) * TICKS + TICKS - cellTicks(sub) }; }
+
+  /**
+   * Hält die Silben einer Zeile in Textreihenfolge (eine Silbe pro Kästchen).
+   * pos: Array mit Ticks oder null; k: die gerade gesetzte Silbe (bleibt, wo sie ist, sofern Platz ist).
+   * Folgende Silben rutschen nach hinten, vorherige nach vorn – jeweils nur so weit wie nötig.
+   */
+  function orderPositions(pos, k, min, max, step) {
+    var out = pos.slice();
+    var placed = function (j) { return out[j] !== null && out[j] !== undefined; };
+    if (k !== null && k !== undefined && placed(k)) out[k] = Math.max(min, Math.min(max, out[k]));
+    var start = (k !== null && k !== undefined && placed(k)) ? k : -1;
+    // vorwärts ab k
+    var last = start >= 0 ? out[start] : null;
+    for (var j = start + 1; j < out.length; j++) {
+      if (!placed(j)) continue;
+      if (last !== null && out[j] < last + step) out[j] = last + step;
+      last = out[j];
+    }
+    // rückwärts ab k
+    var next = start >= 0 ? out[start] : null;
+    for (var q = (start >= 0 ? start : out.length) - 1; q >= 0; q--) {
+      if (!placed(q)) continue;
+      if (next !== null && out[q] > next - step) out[q] = next - step;
+      next = out[q];
+    }
+    // Ränder: hinten zu weit → von hinten zusammenschieben, vorn zu weit → von vorn
+    var hi = max;
+    for (var r = out.length - 1; r >= 0; r--) { if (!placed(r)) continue; if (out[r] > hi) out[r] = hi; hi = out[r] - step; }
+    var lo = min;
+    for (var u = 0; u < out.length; u++) { if (!placed(u)) continue; if (out[u] < lo) out[u] = lo; lo = out[u] + step; }
+    return out;
+  }
+
+  /** Prüft, ob die gesetzten Silben in Textreihenfolge stehen. */
+  function isOrdered(pos) {
+    var last = -Infinity;
+    for (var i = 0; i < pos.length; i++) {
+      if (pos[i] === null || pos[i] === undefined) continue;
+      if (pos[i] <= last) return false;
+      last = pos[i];
+    }
+    return true;
+  }
+
+  /** Repariert eine gewürfelte Zeile: dieselben Positionen, aber in Textreihenfolge verteilt. */
+  function sortPositions(pos, step) {
+    var vals = pos.filter(function (p) { return p !== null && p !== undefined; }).sort(function (a, b) { return a - b; });
+    var i = 0, out = pos.map(function (p) { return (p === null || p === undefined) ? p : vals[i++]; });
+    for (var j = 1, last = null; j <= out.length; j++) {
+      var v = out[j - 1];
+      if (v === null || v === undefined) continue;
+      if (last !== null && v <= last) out[j - 1] = last + step;
+      last = out[j - 1];
+    }
+    return out;
+  }
+
   /** Takte je Zeile (Überschriften/Leerzeilen = 0). */
   function barsOf(kind, line) {
     if (kind === 'heading' || kind === 'empty') return 0;
@@ -887,7 +946,7 @@
     wordInfo: wordInfo, rhymeTail: rhymeTail, findRhymes: findRhymes, wordRhyme: wordRhyme,
     normCoda: normCoda,
     cellTicks: cellTicks, tickToCell: tickToCell, cellToTick: cellToTick, snapTick: snapTick,
-    autoPlace: autoPlace, barsOf: barsOf, timeline: timeline, barSeconds: barSeconds, locate: locate,
+    autoPlace: autoPlace, lineRange: lineRange, orderPositions: orderPositions, isOrdered: isOrdered, sortPositions: sortPositions, barsOf: barsOf, timeline: timeline, barSeconds: barSeconds, locate: locate,
     reconcile: reconcile, stats: stats, detectBpm: detectBpm, peaks: peaks, tapTempo: tapTempo,
     countLabel: countLabel, envelope: envelope, onsetAt: onsetAt, snapOnset: snapOnset, onsetMedian: onsetMedian,
     bpmFromTwoPoints: bpmFromTwoPoints

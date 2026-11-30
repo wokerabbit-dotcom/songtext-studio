@@ -315,11 +315,27 @@
     S.cur = song;
     normalizeSong(song);
     S.undo = []; S.sel = null; S.an = null;
+    if (changed) fixOrder(song);
     if (changed) S.flowMode = song.lines.some(function (l) { return (l.syl || []).some(function (m) { return m.pos !== null && m.pos !== undefined; }); }) ? 'view' : 'edit';
     S.settings.lastSong = id; saveSettings();
     if (changed) loadBeatForSong(song);
     var hasLyrics = song.lines.some(function (l) { return C.lineKind(l.text) === 'lyric'; });
     go(view || (hasLyrics ? 'flow' : 'text'));
+  }
+  /** Bringt Zeilen, deren Silben nicht in Textreihenfolge stehen, in Ordnung (mit Rückgängig). */
+  function fixOrder(song) {
+    var step = C.cellTicks(song.subdivision), before = JSON.stringify(song.lines), fixed = 0;
+    song.lines.forEach(function (ln) {
+      var pos = (ln.syl || []).map(function (m) { return m.pos === undefined ? null : m.pos; });
+      if (C.isOrdered(pos)) return;
+      var np = C.sortPositions(pos, step);
+      ln.syl.forEach(function (m, j) { m.pos = np[j]; });
+      fixed++;
+    });
+    if (!fixed) return;
+    S.undo.push(before);
+    touch(song, { noRev: true });
+    setTimeout(function () { toast('Reihenfolge in ' + fixed + (fixed === 1 ? ' Zeile' : ' Zeilen') + ' korrigiert', { label: 'Rückgängig', fn: doUndo }); }, 300);
   }
   function createSong() {
     var s = newSong();
@@ -547,7 +563,7 @@
     h += '</div>';
     if (!L.grid) h += '<p class="muted" style="text-align:center">Raster ausgeblendet – unter „Anzeige“ wieder einschalten.</p>';
     v.innerHTML = h;
-    playheadState.line = -1; playheadState.cell = -1;
+    playheadState.line = -1; playheadState.cell = -1; playheadState.key = '';
     updatePlayhead(true);
   }
 
@@ -600,7 +616,7 @@
     var bars = A.tl.bars[i], sub = s.subdivision, cells = sub * bars, start = A.tl.starts[i];
     var n = a.syllables.length;
     var loopOn = inLoop(i);
-    var h = '<div class="lcard' + (loopOn ? ' loop' : '') + '" data-l="' + i + '"><div class="lhead">' +
+    var h = '<div class="lcard' + (loopOn ? ' loop' : '') + (S.sel && S.sel.line === i && isEdit() ? ' show-ext' : '') + '" data-l="' + i + '"><div class="lhead">' +
       '<span class="lno" data-help="barno">Takt ' + (start + 1) + (bars > 1 ? '–' + (start + bars) : '') + '</span>';
     if (kind === 'pause') {
       h += '<span class="muted" data-help="pause">Pause' + (bars > 1 ? ' · ' + bars + ' Takte' : '') + '</span><span class="grow"></span>' +
@@ -629,7 +645,7 @@
         var d = sylDeco(i, k, A, ln);
         if (m.pos === null || m.pos === undefined) d.cls.push('unplaced');
         if (S.sel && S.sel.line === i && S.sel.syl === k) d.cls.push('sel');
-        var cAttr = (m.pos !== null && m.pos !== undefined) ? ' data-c="' + Math.min(C.tickToCell(m.pos, sub), cells - 1) + '"' : '';
+        var cAttr = (m.pos !== null && m.pos !== undefined) ? ' data-c="' + clamp(C.tickToCell(m.pos, sub), -sub, cells + sub - 1) + '"' : '';
         h += '<span class="chip ' + d.cls.join(' ') + '" data-s="' + k + '" data-help="chip"' + cAttr + (d.style ? ' style="' + d.style + '"' : '') + '>' + esc(a.syllables[k].t) + '</span>';
       }
       h += '</span>';
@@ -642,11 +658,12 @@
 
   function gridHtml(i, A, syls, cells, sub) {
     var ln = S.cur.lines[i];
+    var lo = -sub, hi = cells + sub - 1;
     var map = {};
     for (var k = 0; k < syls.length; k++) {
       var m = ln.syl[k];
       if (!m || m.pos === null || m.pos === undefined) continue;
-      var c = Math.min(C.tickToCell(m.pos, sub), cells - 1);
+      var c = clamp(C.tickToCell(m.pos, sub), lo, hi);
       (map[c] = map[c] || []).push(k);
     }
     // Atempausen: Zeichen ins erste freie Feld nach der Silbe; folgt die nächste Silbe direkt → Warnung
@@ -654,53 +671,67 @@
     if (S.settings.layers.breaths && syls.length) {
       var cellOf = function (k) {
         var mm = ln.syl[k];
-        return (mm && mm.pos !== null && mm.pos !== undefined) ? Math.min(C.tickToCell(mm.pos, sub), cells - 1) : null;
+        return (mm && mm.pos !== null && mm.pos !== undefined) ? clamp(C.tickToCell(mm.pos, sub), lo, hi) : null;
       };
       (A.analyses[i].breaths || []).forEach(function (k) {
         if (k < 0) {
           var c0 = cellOf(0);
-          if (c0 !== null && c0 > 0) brCell[c0 - 1] = true;
+          if (c0 !== null && c0 > lo) brCell[c0 - 1] = true;
           return;
         }
         var ck = cellOf(k);
         if (ck === null) return;
         var cn = null;
         for (var j = k + 1; j < syls.length && cn === null; j++) cn = cellOf(j);
-        if (cn === null) { if (ck + 1 < cells) brCell[ck + 1] = true; return; }
+        if (cn === null) { if (ck + 1 <= hi) brCell[ck + 1] = true; return; }
         if (cn - ck > 1) brCell[ck + 1] = true;
         else brTight[cn] = true;
       });
     }
     var rowLen = sub > 16 ? sub / 2 : sub;
     var perBeat = sub / 4;
-    var h = '<div class="grid' + (rowLen >= 16 ? ' dense' : '') + '">';
-    for (var r = 0; r < cells / rowLen; r++) {
-      h += '<div class="grow-row" style="--cols:' + rowLen + '">';
-      for (var cc = 0; cc < rowLen; cc++) {
-        var cell = r * rowLen + cc;
-        var list = map[cell] || [];
-        var cls = ['cell'];
-        if (cell % perBeat === 0) cls.push('beat');
-        var style = '', inner = '';
-        if (list.length) {
-          var k0 = list[0];
-          var d = sylDeco(i, k0, A, ln);
-          cls.push('has');
-          d.cls.forEach(function (c) { if (c !== 'vw') cls.push(c); });
-          style = d.style;
-          if (list.length > 1) cls.push('multi');
-          if (S.sel && S.sel.line === i && list.indexOf(S.sel.syl) >= 0) cls.push('sel');
-          var label = syls[k0].core.replace(/[-’']/g, '');
-          inner = '<b data-n="' + (list.length - 1) + '">' + esc(label) + '</b>';
-          if (brTight[cell]) cls.push('brtight');
-        } else if (brCell[cell]) {
-          cls.push('br');
-          inner = '<b class="brm">’</b>';
-        }
-        h += '<div class="' + cls.join(' ') + '" data-c="' + cell + '" data-help="' + (brCell[cell] && !list.length ? 'breath-cell' : (brTight[cell] ? 'breath-tight' : 'cell')) + '"' + (style ? ' style="' + style + '"' : '') + '><i>' + C.countLabel(cell % sub, sub) + '</i>' + inner + '</div>';
+    var usedPre = false, usedPost = false;
+    Object.keys(map).forEach(function (c) { c = Number(c); if (c < 0) usedPre = true; if (c >= cells) usedPost = true; });
+    function cellHtml(cell) {
+      var inBar = ((cell % sub) + sub) % sub;
+      var list = map[cell] || [];
+      var ext = cell < 0 || cell >= cells;
+      var cls = ['cell'];
+      if (ext) cls.push('xcell');
+      if (inBar % perBeat === 0) cls.push('beat');
+      var style = '', inner = '';
+      if (list.length) {
+        var k0 = list[0];
+        var d = sylDeco(i, k0, A, ln);
+        cls.push('has');
+        d.cls.forEach(function (c) { if (c !== 'vw') cls.push(c); });
+        style = d.style;
+        if (list.length > 1) cls.push('multi');
+        if (S.sel && S.sel.line === i && list.indexOf(S.sel.syl) >= 0) cls.push('sel');
+        var label = syls[k0].core.replace(/[-’']/g, '');
+        inner = '<b data-n="' + (list.length - 1) + '">' + esc(label) + '</b>';
+        if (brTight[cell]) cls.push('brtight');
+      } else if (brCell[cell]) {
+        cls.push('br');
+        inner = '<b class="brm">’</b>';
       }
-      h += '</div>';
+      var help = brCell[cell] && !list.length ? 'breath-cell' : (brTight[cell] ? 'breath-tight' : (ext ? 'xcell' : 'cell'));
+      return '<div class="' + cls.join(' ') + '" data-c="' + cell + '" data-help="' + help + '"' + (style ? ' style="' + style + '"' : '') + '><i>' + C.countLabel(inBar, sub) + '</i>' + inner + '</div>';
     }
+    function rows(from, to) {
+      var h = '';
+      for (var r0 = from; r0 < to; r0 += rowLen) {
+        h += '<div class="grow-row" style="--cols:' + rowLen + '">';
+        for (var cell = r0; cell < r0 + rowLen; cell++) h += cellHtml(cell);
+        h += '</div>';
+      }
+      return h;
+    }
+    var start = A.tl.starts[i], bars = A.tl.bars[i];
+    var h = '<div class="grid' + (rowLen >= 16 ? ' dense' : '') + '">';
+    h += '<div class="gx gx-pre' + (usedPre ? ' used' : '') + '"><div class="gx-label" data-help="auftakt">↤ Auftakt · ' + (start > 0 ? 'Ende von Takt ' + start : 'vor Takt 1') + '</div>' + rows(-sub, 0) + '</div>';
+    h += '<div class="grid-main">' + rows(0, cells) + '</div>';
+    h += '<div class="gx gx-post' + (usedPost ? ' used' : '') + '"><div class="gx-label" data-help="ueberhang">↦ Überhang · in Takt ' + (start + bars + 1) + '</div>' + rows(cells, cells + sub) + '</div>';
     return h + '</div>';
   }
 
@@ -711,7 +742,7 @@
     tmp.innerHTML = lineHtml(i, getAn());
     var neu = tmp.firstElementChild;
     if (neu) el.replaceWith(neu);
-    playheadState.line = -1;
+    playheadState.line = -1; playheadState.key = '';
     updatePlayhead(true);
     renderSelbar();
   }
@@ -720,22 +751,28 @@
   function sylCount(i) { return getAn().analyses[i].syllables.length; }
 
   /** Setzt eine Silbe auf eine Rasterposition (optional mit Mitschieben der folgenden). */
+  /** Kästchen einer gesetzten Silbe (inkl. Auftakt/Überhang), sonst null. */
+  function sylCell(i, m) {
+    if (!m || m.pos === null || m.pos === undefined) return null;
+    var sub = S.cur.subdivision, cells = sub * getAn().tl.bars[i];
+    return clamp(C.tickToCell(m.pos, sub), -sub, cells + sub - 1);
+  }
+  /**
+   * Setzt eine Silbe und hält die Zeile in Textreihenfolge: folgende Silben rutschen dahinter,
+   * vorherige weichen nach vorn aus. Mit „mitschieben“ behalten die folgenden ihren Abstand.
+   */
   function placeSyl(i, k, tick) {
-    var ln = S.cur.lines[i];
-    var max = lineMax(i) - C.cellTicks(S.cur.subdivision);
-    tick = clamp(tick, 0, Math.max(0, max));
+    var ln = S.cur.lines[i], sub = S.cur.subdivision, step = C.cellTicks(sub);
+    var rg = C.lineRange(getAn().tl.bars[i], sub);
+    tick = clamp(tick, rg.min, rg.max);
     var old = ln.syl[k].pos;
-    ln.syl[k].pos = tick;
-    if (S.settings.shiftFollowing && old !== null && old !== undefined) {
-      var delta = tick - old;
-      if (delta) {
-        for (var j = k + 1; j < ln.syl.length; j++) {
-          var p = ln.syl[j].pos;
-          if (p === null || p === undefined || p < old) continue;
-          ln.syl[j].pos = clamp(p + delta, 0, Math.max(0, max));
-        }
-      }
+    var pos = ln.syl.map(function (m) { return (m.pos === undefined) ? null : m.pos; });
+    pos[k] = tick;
+    if (S.settings.shiftFollowing && old !== null && old !== undefined && tick !== old) {
+      for (var j = k + 1; j < pos.length; j++) if (pos[j] !== null) pos[j] += tick - old;
     }
+    pos = C.orderPositions(pos, k, rg.min, rg.max, step);
+    ln.syl.forEach(function (m, j) { m.pos = pos[j]; });
   }
 
   /** Atempause nach dem Wort setzen/entfernen (ändert den Zeilentext, Silben bleiben gleich). */
@@ -796,10 +833,7 @@
     var ln = S.cur.lines[i], sub = S.cur.subdivision;
     var tick = C.cellToTick(c, sub);
     var inCell = [];
-    for (var k = 0; k < ln.syl.length; k++) {
-      var p = ln.syl[k].pos;
-      if (p !== null && p !== undefined && Math.min(C.tickToCell(p, sub), sub * getAn().tl.bars[i] - 1) === c) inCell.push(k);
-    }
+    for (var k = 0; k < ln.syl.length; k++) if (sylCell(i, ln.syl[k]) === c) inCell.push(k);
     if (S.tool === 'place') {
       if (S.sel && S.sel.line === i) {
         pushUndo();
@@ -815,7 +849,7 @@
       for (var u = 0; u < ln.syl.length; u++) {
         if (ln.syl[u].pos === null || ln.syl[u].pos === undefined) {
           pushUndo();
-          ln.syl[u].pos = tick;
+          placeSyl(i, u, tick);
           S.sel = (u + 1 < ln.syl.length && (ln.syl[u + 1].pos === null || ln.syl[u + 1].pos === undefined)) ? { line: i, syl: u + 1 } : null;
           touch(S.cur, { noRev: true });
           refreshLine(i);
@@ -843,6 +877,8 @@
 
   function refreshSelection() {
     $$('#v-flow .chip.sel, #v-flow .cell.sel').forEach(function (e) { e.classList.remove('sel'); });
+    $$('#v-flow .lcard.show-ext').forEach(function (e) { e.classList.remove('show-ext'); });
+    if (S.sel) { var sc = $('#v-flow .lcard[data-l="' + S.sel.line + '"]'); if (sc) sc.classList.add('show-ext'); }
     if (S.sel) {
       var card = $('#v-flow .lcard[data-l="' + S.sel.line + '"]');
       if (card) {
@@ -864,7 +900,7 @@
     var A = getAn(), a = A.analyses[S.sel.line];
     if (!a || !a.syllables[S.sel.syl]) { S.sel = null; bar.classList.add('hidden'); document.body.classList.remove('has-sel'); return; }
     var syl = a.syllables[S.sel.syl], m = S.cur.lines[S.sel.line].syl[S.sel.syl];
-    var where = (m.pos === null || m.pos === undefined) ? 'nicht gesetzt' : 'auf ' + posLabel(m.pos, S.cur.subdivision);
+    var where = (m.pos === null || m.pos === undefined) ? 'nicht gesetzt' : 'auf ' + posLabel(m.pos, S.cur.subdivision, A.tl.bars[S.sel.line]);
     bar.innerHTML = '<div class="info" data-help="sel-info"><b>„' + esc(syl.core) + '“</b> <span class="muted">' + (S.sel.syl + 1) + '/' + a.syllables.length + ' · ' + where + '</span></div>' +
       '<button class="btn sm icon" data-act="sel-move" data-v="-1" data-help="sel-left" aria-label="Ein Kästchen nach links">◀</button>' +
       '<button class="btn sm icon" data-act="sel-move" data-v="1" data-help="sel-right" aria-label="Ein Kästchen nach rechts">▶</button>' +
@@ -875,13 +911,16 @@
     bar.classList.remove('hidden');
     document.body.classList.add('has-sel');
   }
-  function posLabel(tick, sub) {
+  function posLabel(tick, sub, bars) {
     var cell = C.tickToCell(tick, sub);
-    var bar = Math.floor(cell / sub);
-    var lab = C.countLabel(cell % sub, sub);
-    var beat = Math.floor((cell % sub) / (sub / 4)) + 1;
-    return (bar ? 'Takt +' + bar + ', ' : '') + (lab === String(beat) ? 'Zählzeit ' + beat : beat + ' ' + lab);
+    var barIdx = Math.floor(cell / sub), inBar = ((cell % sub) + sub) % sub;
+    var lab = C.countLabel(inBar, sub), beat = Math.floor(inBar / (sub / 4)) + 1;
+    var txt = lab === String(beat) ? 'Zählzeit ' + beat : beat + ' ' + lab;
+    if (barIdx < 0) return 'Auftakt ' + txt;
+    if (barIdx >= (bars || 1)) return 'Überhang ' + txt;
+    return (barIdx ? 'Takt +' + barIdx + ', ' : '') + txt;
   }
+
 
   function selMove(dir) {
     if (!S.sel) return;
@@ -889,7 +928,7 @@
     pushUndo();
     var cur = ln.syl[k].pos;
     var cell = (cur === null || cur === undefined) ? (dir > 0 ? 0 : 0) : C.tickToCell(cur, sub) + dir;
-    placeSyl(i, k, C.cellToTick(Math.max(0, cell), sub));
+    placeSyl(i, k, C.cellToTick(cell, sub));
     touch(S.cur, { noRev: true });
     refreshLine(i);
   }
@@ -1331,7 +1370,7 @@
       var start = A.tl.starts[i], max = A.tl.bars[i] * C.TICKS;
       (ln.syl || []).forEach(function (m, k) {
         if (m.pos === null || m.pos === undefined || !A.analyses[i].syllables[k]) return;
-        var t = off + (start + Math.min(m.pos, max - 1) / C.TICKS) * bs;
+        var t = off + (start + Math.min(m.pos, max + C.TICKS - 1) / C.TICKS) * bs;
         var id = Math.round(t * 1000);
         if (seen[id]) { if (m.stress) seen[id].accent = true; return; }
         seen[id] = { t: t, accent: !!m.stress, line: i, k: k };
@@ -1430,7 +1469,7 @@
     if (T.playing) rafId = requestAnimationFrame(frame);
   }
 
-  var playheadState = { line: -1, cell: -1 };
+  var playheadState = { line: -1, cell: -1, key: '' };
   function currentLoc() {
     if (!S.cur) return null;
     var barPos = (tPos() - songOffset()) / songBarSec();
@@ -1444,17 +1483,40 @@
     var loc = active ? currentLoc() : null;
     var line = loc ? loc.line : -1;
     var cell = (loc && line >= 0) ? Math.floor(loc.tick / C.cellTicks(S.cur.subdivision)) : -1;
-    if (!force && line === playheadState.line && cell === playheadState.cell) return;
+    var ext = loc ? extNow(loc.barPos) : [];
+    var key = line + ':' + cell + '|' + ext.join(',');
+    if (!force && key === playheadState.key) return;
     var lineChanged = line !== playheadState.line;
     $$('#v-flow .playing').forEach(function (e) { e.classList.remove('playing'); });
     $$('#v-flow .cell.now, #v-flow .chip.now').forEach(function (e) { e.classList.remove('now'); });
-    playheadState.line = line; playheadState.cell = cell;
+    playheadState.line = line; playheadState.cell = cell; playheadState.key = key;
+    ext.forEach(function (e) {
+      var pp = e.split(':'), cd = $('#v-flow .lcard[data-l="' + pp[0] + '"]');
+      if (cd) $$('.cell[data-c="' + pp[1] + '"], .chip[data-c="' + pp[1] + '"]', cd).forEach(function (x) { x.classList.add('now'); });
+    });
     if (line < 0) return;
     var card = $('#v-flow .lcard[data-l="' + line + '"]');
     if (!card) return;
     card.classList.add('playing');
     $$('.cell[data-c="' + cell + '"], .chip[data-c="' + cell + '"]', card).forEach(function (e) { e.classList.add('now'); });
     if (lineChanged && T.playing && S.settings.follow && !force) scrollToCard(card, true);
+  }
+  /** Kästchen im Auftakt/Überhang anderer Zeilen, die gerade an der Reihe sind ("zeile:kästchen"). */
+  function extNow(barPos) {
+    if (barPos === undefined) return [];
+    var A = getAn(), sub = S.cur.subdivision, out = [];
+    for (var j = 0; j < A.kinds.length; j++) {
+      if (A.kinds[j] !== 'lyric' || !A.tl.bars[j]) continue;
+      var rel = (barPos - A.tl.starts[j]) * C.TICKS, len = A.tl.bars[j] * C.TICKS;
+      var pre = rel >= -C.TICKS && rel < 0, post = rel >= len && rel < len + C.TICKS;
+      if (!pre && !post) continue;
+      // nur, wenn in diesem Bereich der Zeile wirklich Silben stehen (sonst ist er ausgeblendet)
+      var used = (S.cur.lines[j].syl || []).some(function (m) {
+        return m.pos !== null && m.pos !== undefined && (pre ? m.pos < 0 : m.pos >= len);
+      });
+      if (used) out.push(j + ':' + Math.floor(rel / C.cellTicks(sub)));
+    }
+    return out;
   }
   /** Zeile ins Bild holen. Ist das Übe-Fenster offen, direkt unter die Werkzeugleiste (sonst verdeckt es die Zeile). */
   function scrollToCard(card, smooth) {
@@ -1981,11 +2043,18 @@
     var t = tPos() - S.settings.tapOffsetMs / 1000;
     var barPos = (t - songOffset()) / songBarSec();
     var rel = (barPos - A.tl.starts[TR.line]) * C.TICKS;
-    var cellsTotal = sub * A.tl.bars[TR.line];
-    var cell = clamp(Math.round(rel / C.cellTicks(sub)), 0, cellsTotal - 1);
-    var m = S.cur.lines[TR.line].syl[TR.k];
-    TR.hist.push({ line: TR.line, k: TR.k, old: m.pos });
-    m.pos = C.cellToTick(cell, sub);
+    var step = C.cellTicks(sub), rg = C.lineRange(A.tl.bars[TR.line], sub);
+    var ln = S.cur.lines[TR.line], m = ln.syl[TR.k];
+    var tick = clamp(C.cellToTick(Math.round(rel / step), sub), rg.min, rg.max);
+    for (var pj = TR.k - 1; pj >= 0; pj--) {   // nie vor die vorige Silbe
+      var pp = ln.syl[pj].pos;
+      if (pp !== null && pp !== undefined) { tick = Math.max(tick, pp + step); break; }
+    }
+    TR.hist.push({ line: TR.line, k: TR.k, old: m.pos, before: ln.syl.map(function (x) { return x.pos; }) });
+    var pos = ln.syl.map(function (x) { return x.pos === undefined ? null : x.pos; });
+    pos[TR.k] = tick;
+    pos = C.orderPositions(pos, TR.k, rg.min, rg.max, step);
+    ln.syl.forEach(function (x, j) { x.pos = pos[j]; });
     TR.k++;
     if (TR.k >= A.analyses[TR.line].syllables.length) nextTapLine();
     touch(S.cur, { noRev: true });
@@ -2067,26 +2136,21 @@
   var promptState = -1, promptSyl = '';
   function updatePrompter() {
     var loc = currentLoc();
-    var line = loc ? loc.line : -1;
-    // aktuelle Silbe: die letzte gesetzte Silbe der Zeile, deren Position schon erreicht ist
-    var sylKey = '';
-    if (line >= 0) {
-      var best = -1, bestPos = -1;
-      $$('#ptext .pl[data-l="' + line + '"] .ks[data-p]').forEach(function (e) {
-        var p = Number(e.dataset.p);
-        if (p <= loc.tick + 0.5 && p >= bestPos) { bestPos = p; best = Number(e.dataset.k); }
-      });
-      sylKey = line + ':' + best + ':' + bestPos;
-    }
+    // aktuelle Silbe: die zuletzt erreichte gesetzte Silbe im ganzen Song (auch im Auftakt/Überhang)
+    var now = tPos(), ev = flowEvents(), lo = 0, hi = ev.length;
+    while (lo < hi) { var mid = (lo + hi) >> 1; if (ev[mid].t <= now + 0.01) lo = mid + 1; else hi = mid; }
+    var e = lo > 0 ? ev[lo - 1] : null;
+    if (e && now - e.t > songBarSec()) e = null;
+    var line = e ? e.line : (loc ? loc.line : -1);
+    var sylKey = e ? e.line + ':' + e.k : '';
     if (sylKey !== promptSyl) {
       promptSyl = sylKey;
-      $$('#ptext .ks.now, #ptext .ks.sung').forEach(function (e) { e.classList.remove('now', 'sung'); });
-      if (line >= 0) {
-        var bp = Number(sylKey.split(':')[2]);
-        $$('#ptext .pl[data-l="' + line + '"] .ks[data-p]').forEach(function (e) {
-          var p = Number(e.dataset.p);
-          if (p === bp && bp >= 0) e.classList.add('now');
-          else if (p < bp) e.classList.add('sung');
+      $$('#ptext .ks.now, #ptext .ks.sung').forEach(function (x) { x.classList.remove('now', 'sung'); });
+      if (e) {
+        var pe = S.cur.lines[e.line].syl[e.k].pos;
+        $$('#ptext .pl[data-l="' + e.line + '"] .ks[data-p]').forEach(function (x) {
+          var p = Number(x.dataset.p);
+          if (p === pe) x.classList.add('now'); else if (p < pe) x.classList.add('sung');
         });
       }
     }
@@ -2429,10 +2493,10 @@
     'line-bars': function (el) {
       var i = Number(el.dataset.l), b = Number(el.dataset.v);
       pushUndo();
-      var ln = S.cur.lines[i];
-      var max = b * C.TICKS - 1;
+      var ln = S.cur.lines[i], sub = S.cur.subdivision, rg = C.lineRange(b, sub);
       ln.bars = b;
-      ln.syl.forEach(function (m) { if (m.pos !== null && m.pos > max) m.pos = max; });
+      var pos = C.orderPositions(ln.syl.map(function (m) { return m.pos === undefined ? null : m.pos; }), null, rg.min, rg.max, C.cellTicks(sub));
+      ln.syl.forEach(function (m, j) { m.pos = pos[j]; });
       touch(S.cur);
       closeSheet(); renderFlow();
     },
@@ -2561,7 +2625,8 @@
       var h = TR && TR.hist.pop();
       if (!h) return;
       TR.line = h.line; TR.k = h.k;
-      S.cur.lines[h.line].syl[h.k].pos = h.old;
+      if (h.before) S.cur.lines[h.line].syl.forEach(function (x, j) { x.pos = h.before[j]; });
+      else S.cur.lines[h.line].syl[h.k].pos = h.old;
       touch(S.cur, { noRev: true });
       renderTapper();
     },
@@ -2704,7 +2769,7 @@
     'tool-stress': { t: 'Werkzeug: Akzent', d: 'Silbe antippen = betont/unbetont. Betonte Silben bekommen ein ´ und sind fett – so siehst du, wo dein Flow Druck macht.' },
     'tool-marker': { t: 'Werkzeug: Marker', d: 'Farbe wählen und Silben antippen, um sie frei zu markieren – z. B. für Binnenreime oder Wortspiele. Gleiche Farbe nochmal antippen entfernt den Marker.' },
     'tool-breath': { t: 'Werkzeug: Atem', d: 'Silbe antippen = Atempause nach diesem Wort setzen oder entfernen. Im Text erscheint dafür ein „/“.' },
-    'shift': { t: 'Mitschieben', d: 'Ist das an, rutschen beim Verschieben einer Silbe alle späteren Silben der Zeile mit – der Rest deines Flows bleibt so im gleichen Abstand.' },
+    'shift': { t: 'Mitschieben', d: 'Ist das an, rutschen beim Verschieben einer Silbe alle späteren Silben der Zeile mit und behalten ihren Abstand. Ist es aus, rücken nur die nach, die sonst überholt würden. Die Reihenfolge bleibt immer erhalten.' },
     'whole-word': { t: 'Ganzes Wort', d: 'Ist das an, markiert ein Tipp alle Silben des Wortes statt nur einer.' },
     'marker-color': { t: 'Markerfarbe', d: 'Wähle die Farbe, mit der du Silben markierst. Unter Anzeige kannst du jede Farbe einzeln ausblenden.' },
     'eraser': { t: 'Radierer', d: 'Entfernt Marker von den Silben, die du antippst.' },
@@ -2719,6 +2784,9 @@
     'line-menu': { t: 'Zeilen-Menü', d: 'Ab hier abspielen, diese Zeile in Schleife abspielen, Silben automatisch setzen, Länge in Takten ändern, Tap-Aufnahme starten.' },
     'chip': { t: 'Silbe', d: 'Farbiger Hintergrund = Reim (gleiche Farbe reimt). ´ = betont. Gestrichelter Rand = steht noch nicht im Raster. Verschieben: gedrückt halten, bis sie sich anhebt, dann auf ein Kästchen ziehen.' },
     'breath': { t: 'Atempause', d: 'Hier holst du Luft. Setzen/entfernen mit dem Werkzeug Atem oder mit „/“ im Text.' },
+    'xcell': { t: 'Auftakt / Überhang', d: 'Kästchen außerhalb des eigentlichen Takts: oben das Ende des Takts davor (Auftakt), unten der Anfang des nächsten Takts (Überhang). So kann eine Zeile früher beginnen oder über die 1 des nächsten Takts hinausragen.' },
+    'auftakt': { t: 'Auftakt', d: 'Das Ende des vorigen Takts. Zieh Silben hierher, wenn die Zeile schon vor ihrer „1“ beginnt. Sichtbar beim Ziehen, wenn eine Silbe der Zeile ausgewählt ist oder wenn hier schon Silben stehen.' },
+    'ueberhang': { t: 'Überhang', d: 'Der Anfang des nächsten Takts. Zieh Silben hierher, wenn das Zeilenende über die „1“ des nächsten Takts hinausragt. Die nächste Zeile beginnt trotzdem in ihrem Takt.' },
     'cell': { t: 'Kästchen im Raster', d: 'Ein Kästchen = ein Zeitpunkt im Takt. Oben steht die Zählzeit: 1, 2, 3, 4 sind die Schläge, „e + a“ die Stellen dazwischen. Die Silbe darin wird an dieser Stelle gerappt.' },
     'breath-cell': { t: 'Atempause im Raster', d: 'Hier ist Platz zum Luftholen – zwischen dieser und der nächsten Silbe ist mindestens ein Kästchen frei.' },
     'breath-tight': { t: 'Keine Zeit zum Atmen', d: 'Vor dieser Silbe soll eine Atempause sein, aber sie folgt direkt auf die vorige. Rück sie ein Kästchen nach hinten, wenn du Luft brauchst.' },
@@ -2948,9 +3016,9 @@
     var line = Number(card.dataset.l), k;
     if (chip) k = Number(chip.dataset.s);
     else {
-      var c = Number(cell.dataset.c), ln = S.cur.lines[line], sub = S.cur.subdivision, cells = sub * getAn().tl.bars[line];
+      var c = Number(cell.dataset.c), ln = S.cur.lines[line];
       var inCell = [];
-      ln.syl.forEach(function (m, j) { if (m.pos !== null && m.pos !== undefined && Math.min(C.tickToCell(m.pos, sub), cells - 1) === c) inCell.push(j); });
+      ln.syl.forEach(function (m, j) { if (sylCell(line, m) === c) inCell.push(j); });
       if (!inCell.length) return null;
       k = (S.sel && S.sel.line === line && inCell.indexOf(S.sel.syl) >= 0) ? S.sel.syl : inCell[0];
     }
@@ -3033,7 +3101,10 @@
     gh.innerHTML = '<b>' + esc(src.label) + '</b><span class="gpos"></span>';
     document.body.appendChild(gh);
     G.ghost = gh;
+    // Auftakt/Überhang einblenden – die Seite so nachscrollen, dass das Raster unter dem Finger bleibt
+    var mg = src.card.querySelector('.grid-main'), y0 = mg ? mg.getBoundingClientRect().top : 0;
     src.card.classList.add('drop-active');
+    if (mg) { var dy = mg.getBoundingClientRect().top - y0; if (dy) window.scrollBy(0, dy); }
     document.body.classList.add('dragging');
     $('#dropzone').classList.remove('hidden');
     vib(6);
@@ -3049,7 +3120,7 @@
     if (!grid) return null;
     var r = grid.getBoundingClientRect();
     if (p.y < r.top - 30 || p.y > r.bottom + 30 || p.x < r.left - 24 || p.x > r.right + 24) return null;
-    var rows = grid.querySelectorAll('.grow-row'), best = null, bestD = Infinity;
+    var rows = Array.prototype.filter.call(grid.querySelectorAll('.grow-row'), function (r) { return r.offsetParent !== null; }), best = null, bestD = Infinity;
     for (var i = 0; i < rows.length; i++) {
       var rr = rows[i].getBoundingClientRect(), dy = Math.abs((rr.top + rr.bottom) / 2 - p.y);
       if (dy < bestD) { bestD = dy; best = rows[i]; }
@@ -3078,7 +3149,7 @@
       vib(3);
     }
     $('#dropzone').classList.toggle('over', zone);
-    gh.querySelector('.gpos').textContent = tgt !== null ? ' → ' + posLabel(C.cellToTick(tgt, S.cur.subdivision), S.cur.subdivision) : (zone ? ' → raus' : '');
+    gh.querySelector('.gpos').textContent = tgt !== null ? ' → ' + posLabel(C.cellToTick(tgt, S.cur.subdivision), S.cur.subdivision, getAn().tl.bars[G.src.line]) : (zone ? ' → raus' : '');
     gh.classList.toggle('nodrop', tgt === null && !zone);
   }
   function autoScroll() {
@@ -3171,7 +3242,7 @@
     library: { t: 'Deine Songs', items: ['Tippe auf einen Song, um ihn zu öffnen. Mit „＋ Neu“ legst du einen an.', 'Über ⋯ an einem Song: duplizieren, als Text exportieren, löschen.', 'Die Songs liegen nur auf diesem Gerät – sichere ab und zu ein Backup (Mehr → Backup).'] },
     text: { t: 'So funktioniert „Text“', items: ['Schreib oder kopiere deinen Text hier rein. Jede Zeile = ein Takt.', 'Die Zahl links zählt die Silben der Zeile.', '[Hook] / [Part 1] als eigene Zeile = Überschrift · „/“ zwischen Wörtern = Atempause · „-“ allein = Pausentakt.', 'Fertig? Unten auf „Flow“ wechseln.'] },
     'flow-view': { t: 'So liest du den Flow', items: ['Gleiche Farbe = gleicher Reimklang. „Reim A/B“ zeigt, welche Zeilenenden sich reimen.', 'Unter jeder Zeile liegt das Raster: 4 Schläge (1 2 3 4), dazwischen „e + a“. Die Silben in den Kästchen sind dein Flow. Verschieben: Silbe gedrückt halten und ziehen.', 'Was angezeigt wird, stellst du unter „Anzeige“ ein.', 'Üben: ⋯ an einer Zeile → „Flow dieser Zeile üben“ – der Flow-Klick tickt dir jede Silbe vor.', 'Zum Ändern oben auf „Bearbeiten“ tippen.'] },
-    'flow-edit': { t: 'So setzt du Silben in den Takt', items: ['Silbe kurz gedrückt halten, bis sie sich anhebt – dann auf das Kästchen ziehen, auf dem du sie rappst. Loslassen = fertig.', 'Schneller für den Anfang: ⋯ an der Zeile → „Nacheinander setzen“, danach einzelne Silben zurechtziehen.', 'Gestrichelte Silben stehen noch nicht im Raster. Unten „Hierhin = raus“ nimmt eine Silbe wieder heraus.', 'Weitere Werkzeuge: Akzent (betonte Silben), Marker (eigene Farben), Atem (Atempausen).'] },
+    'flow-edit': { t: 'So setzt du Silben in den Takt', items: ['Silbe kurz gedrückt halten, bis sie sich anhebt – dann auf das Kästchen ziehen, auf dem du sie rappst. Die Reihenfolge bleibt immer erhalten: folgende Silben rutschen automatisch dahinter.', 'Beim Ziehen erscheinen oben „Auftakt“ (Ende des Takts davor) und unten „Überhang“ (Anfang des nächsten Takts).', 'Schneller für den Anfang: ⋯ an der Zeile → „Nacheinander setzen“, danach einzelne Silben zurechtziehen.', 'Gestrichelte Silben stehen noch nicht im Raster. Unten „Hierhin = raus“ nimmt eine Silbe wieder heraus.', 'Weitere Werkzeuge: Akzent (betonte Silben), Marker (eigene Farben), Atem (Atempausen).'] },
     beat: { t: 'So bringst du den Beat ins Raster', items: ['Lade deinen Beat – das Tempo wird automatisch erkannt (bei „Erkannt“ stehen weitere Vorschläge).', '„🔍 Mit Lupe genau setzen“: die rote Linie mit dem Finger auf den ersten Kick ziehen – der Magnet rastet ein.', '„Weiter: Tempo prüfen“: dasselbe an einem späteren Takt – dann stimmt das Tempo auf zwei Nachkommastellen und der Klick läuft über den ganzen Song synchron.', 'Liegt der Klick trotzdem hörbar daneben (z. B. Bluetooth), unten den Klick-Ausgleich nutzen.'] }
   };
   function pageTip(key) {
