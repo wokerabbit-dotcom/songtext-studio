@@ -162,17 +162,18 @@
     layers: { count: true, grid: true, labels: true, rhymes: true, vowels: false, stress: true, breaths: true, markers: [true, true, true, true, true, true] },
     lexicon: {}, lastExport: 0, shiftFollowing: true, wholeWord: false,
     metronome: false, metroVol: 0.6, preroll: true, follow: true, tapOffsetMs: 0,
-    prompterSize: 34, sort: 'updated', demoDone: false, lastSong: null
+    prompterSize: 34, sort: 'updated', demoDone: false, lastSong: null, introDone: false, tipsSeen: {}
   };
   var S = {
     songs: [], settings: deep(DEFAULT_SETTINGS), cur: null, view: 'library',
     sel: null, tool: 'place', marker: 1, trash: false, q: '', statusFilter: '', tagFilter: '',
-    undo: [], an: null, anKey: ''
+    undo: [], an: null, anKey: '', flowMode: 'view', helpMode: false
   };
   var MARKER_NAMES = ['Gelb', 'Grün', 'Türkis', 'Pink', 'Orange', 'Lila'];
   var VOWEL_COLOR = { a: 'var(--r0)', e: 'var(--r1)', i: 'var(--r2)', o: 'var(--r3)', u: 'var(--r4)',
     'ö': 'var(--r5)', 'ü': 'var(--r6)', ai: 'var(--r7)', au: 'var(--r8)', oi: 'var(--r9)', 'ɐ': 'var(--r10)' };
-  var SUB_LABELS = { 8: '8tel', 16: '16tel', 32: '32tel', 12: '8T', 24: '16T' };
+  var SUB_LABELS = { 8: '8tel', 16: '16tel', 32: '32tel', 12: '8tel-Triolen', 24: '16tel-Triolen' };
+  var SUB_SHORT = { 8: '8tel', 16: '16tel', 32: '32tel', 12: '8tel ³', 24: '16tel ³' };
 
   function newSong(title) {
     var now = Date.now();
@@ -312,6 +313,7 @@
     S.cur = song;
     normalizeSong(song);
     S.undo = []; S.sel = null; S.an = null;
+    if (changed) S.flowMode = song.lines.some(function (l) { return (l.syl || []).some(function (m) { return m.pos !== null && m.pos !== undefined; }); }) ? 'view' : 'edit';
     S.settings.lastSong = id; saveSettings();
     if (changed) loadBeatForSong(song);
     var hasLyrics = song.lines.some(function (l) { return C.lineKind(l.text) === 'lyric'; });
@@ -349,6 +351,7 @@
       }).join('') + '</div>';
     }
     h += '</div>';
+    if (!S.trash) h += pageTip('library');
     var active = S.songs.filter(function (s) { return !s.trashed; });
     if (active.length && !S.trash) {
       var days = S.settings.lastExport ? Math.floor((Date.now() - S.settings.lastExport) / 86400000) : null;
@@ -426,7 +429,7 @@
     var v = $('#v-text');
     if (!S.cur) { v.innerHTML = noSong('Text zu schreiben'); return; }
     var s = S.cur;
-    v.innerHTML =
+    v.innerHTML = pageTip('text') +
       '<div class="card">' +
       '<label class="f" for="fTitle">Titel</label><input type="text" id="fTitle" value="' + esc(s.title) + '" autocomplete="off">' +
       '<div class="row nowrap" style="margin-top:10px"><div class="grow"><label class="f" for="fArtist">Artist / Feature</label>' +
@@ -501,34 +504,36 @@
     var v = $('#v-flow');
     if (!S.cur) { v.innerHTML = noSong('den Flow zu bauen'); return; }
     var s = S.cur, L = S.settings.layers;
-    var h = '<div class="print-title">' + esc(s.title) + (s.artist ? ' – ' + esc(s.artist) : '') + ' · ' + s.bpm + ' BPM · ' + SUB_LABELS[s.subdivision] + '</div>';
-    h += '<div class="ftools"><div class="row"><div class="seg" role="group" aria-label="Raster">' +
-      C.SUBDIVISIONS.map(function (sub) {
-        return '<button data-act="sub" data-v="' + sub + '" class="' + (s.subdivision === sub ? 'on' : '') + '" title="' + sub + ' Felder pro Takt">' + SUB_LABELS[sub] + '</button>';
-      }).join('') + '</div><span class="grow"></span>' +
-      '<button class="btn sm" data-act="layers">Ebenen</button></div>' +
-      '<div class="row"><div class="seg" role="group" aria-label="Werkzeug">' +
-      [['place', 'Setzen'], ['stress', 'Akzent'], ['marker', 'Marker'], ['breath', 'Atem']].map(function (t) {
-        return '<button data-act="tool" data-v="' + t[0] + '" class="' + (S.tool === t[0] ? 'on' : '') + '">' + t[1] + '</button>';
-      }).join('') + '</div><span class="grow"></span>' +
-      '<button class="btn sm icon" id="undoBtn" data-act="undo" title="Rückgängig" aria-label="Rückgängig"' + (S.undo.length ? '' : ' disabled') + '>↶</button></div>';
-    var menuBtn = '<span class="grow"></span><button class="btn sm icon" data-act="flow-menu" aria-label="Weitere Aktionen">⋯</button>';
-    if (S.tool === 'place') {
-      h += '<div class="row nowrap"><button class="toggle' + (S.settings.shiftFollowing ? ' on' : '') + '" data-act="shift-toggle" title="Beim Verschieben die folgenden Silben mitnehmen">⇉ mitschieben</button>' +
-        '<span class="muted small">Leeres Feld = nächste Silbe</span>' + menuBtn + '</div>';
-    }
-    if (S.tool === 'stress') {
-      h += '<div class="row nowrap"><span class="muted small">Silbe antippen = Betonung an/aus</span>' + menuBtn + '</div>';
-    }
-    if (S.tool === 'breath') {
-      h += '<div class="row nowrap"><span class="muted small">Silbe antippen = Atempause danach. Im Text: <b>/</b></span>' + menuBtn + '</div>';
-    }
-    if (S.tool === 'marker') {
-      h += '<div class="row"><button class="toggle' + (S.settings.wholeWord ? ' on' : '') + '" data-act="word-toggle">ganzes Wort</button>' + [1, 2, 3, 4, 5, 6].map(function (m) {
-        return '<button class="swatch' + (S.marker === m ? ' on' : '') + '" style="background:var(--m' + m + ')" data-act="marker" data-v="' + m + '" aria-label="Marker ' + MARKER_NAMES[m - 1] + '"></button>';
-      }).join('') + '<button class="swatch erase' + (S.marker === 0 ? ' on' : '') + '" data-act="marker" data-v="0" aria-label="Radierer"></button>' + menuBtn + '</div>';
+    var h = '<div class="print-title">' + esc(s.title) + (s.artist ? ' – ' + esc(s.artist) : '') + ' · ' + s.bpm + ' BPM · Raster ' + SUB_LABELS[s.subdivision] + '</div>';
+    var edit = isEdit();
+    h += '<div class="ftools"><div class="row nowrap"><div class="seg" role="group" aria-label="Modus">' +
+      '<button data-act="flow-mode" data-v="view" data-help="mode-view" class="' + (edit ? '' : 'on') + '">Ansehen</button>' +
+      '<button data-act="flow-mode" data-v="edit" data-help="mode-edit" class="' + (edit ? 'on' : '') + '">Bearbeiten</button></div>' +
+      '<span class="grow"></span><button class="btn sm" data-act="layers" data-help="layers">Anzeige</button>' +
+      '<button class="btn sm icon" data-act="flow-menu" data-help="flow-menu" aria-label="Weitere Aktionen">⋯</button></div>';
+    if (edit) {
+      h += '<div class="row nowrap"><div class="seg" role="group" aria-label="Werkzeug">' +
+        [['place', 'Setzen'], ['stress', 'Akzent'], ['marker', 'Marker'], ['breath', 'Atem']].map(function (t) {
+          return '<button data-act="tool" data-v="' + t[0] + '" data-help="tool-' + t[0] + '" class="' + (S.tool === t[0] ? 'on' : '') + '">' + t[1] + '</button>';
+        }).join('') + '</div><span class="grow"></span>' +
+        '<button class="btn sm icon" id="undoBtn" data-act="undo" data-help="undo" aria-label="Rückgängig"' + (S.undo.length ? '' : ' disabled') + '>↶</button></div>';
+      var rasterBtn = '<button class="btn sm" data-act="raster" data-help="raster">▦ ' + SUB_SHORT[s.subdivision] + '</button>';
+      if (S.tool === 'place') {
+        h += '<div class="row nowrap"><button class="toggle' + (S.settings.shiftFollowing ? ' on' : '') + '" data-act="shift-toggle" data-help="shift">⇉ mitschieben</button>' +
+          '<span class="hint">Silbe halten &amp; aufs Kästchen ziehen</span>' + rasterBtn + '</div>';
+      } else if (S.tool === 'stress') {
+        h += '<div class="row nowrap"><span class="hint">Silbe antippen = betont / unbetont</span>' + rasterBtn + '</div>';
+      } else if (S.tool === 'breath') {
+        h += '<div class="row nowrap"><span class="hint">Silbe antippen = Atempause danach</span>' + rasterBtn + '</div>';
+      } else if (S.tool === 'marker') {
+        h += '<div class="row"><button class="toggle' + (S.settings.wholeWord ? ' on' : '') + '" data-act="word-toggle" data-help="whole-word">ganzes Wort</button>' + [1, 2, 3, 4, 5, 6].map(function (m) {
+          return '<button class="swatch' + (S.marker === m ? ' on' : '') + '" style="background:var(--m' + m + ')" data-act="marker" data-v="' + m + '" data-help="marker-color" aria-label="Marker ' + MARKER_NAMES[m - 1] + '"></button>';
+        }).join('') + '<button class="swatch erase' + (S.marker === 0 ? ' on' : '') + '" data-act="marker" data-v="0" data-help="eraser" aria-label="Radierer"></button></div>';
+      }
     }
     h += '</div>';
+    h += pageTip(edit ? 'flow-edit' : 'flow-view');
+    h += legendHtml();
     var A = getAn();
     if (!A.kinds.some(function (k) { return k === 'lyric' || k === 'pause'; })) {
       h += '<div class="empty"><p>Noch kein Text in diesem Song.</p><button class="btn pri" data-act="nav" data-view="text">✎ Text einfügen</button></div>';
@@ -538,10 +543,40 @@
     h += '<div id="lines" class="' + (L.grid ? 'show-grid' : '') + (L.labels ? '' : ' hide-labels') + (L.stress ? ' st-on' : '') + '">';
     for (var i = 0; i < s.lines.length; i++) h += lineHtml(i, A);
     h += '</div>';
-    if (!L.grid) h += '<p class="muted" style="text-align:center">Raster ausgeblendet – unter „Ebenen" wieder einschalten.</p>';
+    if (!L.grid) h += '<p class="muted" style="text-align:center">Raster ausgeblendet – unter „Anzeige“ wieder einschalten.</p>';
     v.innerHTML = h;
     playheadState.line = -1; playheadState.cell = -1;
     updatePlayhead(true);
+  }
+
+  function isEdit() { return S.flowMode === 'edit'; }
+
+  /** Eine Zeile, die erklärt, was die gerade sichtbaren Farben und Zeichen bedeuten. */
+  function legendHtml() {
+    var L = S.settings.layers, items = [];
+    if (L.rhymes) items.push('<span><i class="lg-sw" style="background:var(--r1)"></i><i class="lg-sw" style="background:var(--r1)"></i> gleiche Farbe = Reim</span>', '<span><i class="lg-ab">A</i> Reimschema</span>');
+    if (L.vowels) items.push('<span><i class="lg-ul"></i> Vokalklang</span>');
+    if (L.stress) items.push('<span><b class="lg-acc">´</b> betont</span>');
+    if (L.breaths) items.push('<span><b class="lg-br">’</b> Atempause</span>');
+    if (L.markers.some(Boolean)) items.push('<span><i class="lg-mk"></i> Marker</span>');
+    if (L.grid && isEdit()) items.push('<span><i class="lg-dash"></i> noch nicht im Raster</span>');
+    if (!items.length) return '';
+    return '<button class="legend-bar" data-act="layers" data-help="legend">' + items.join('') + '</button>';
+  }
+
+  function rasterSheet() {
+    var cur = S.cur.subdivision;
+    var opts = [
+      [8, '8tel', '8 Kästchen pro Takt. Für langsame, entspannte Flows.'],
+      [16, '16tel', '16 Kästchen pro Takt. Der Standard für Rap – die meisten Flows passen hier rein.'],
+      [32, '32tel', '32 Kästchen pro Takt (zwei Reihen). Für sehr schnelle Doubletime-Passagen.'],
+      [12, '8tel-Triolen', '12 Kästchen pro Takt, je 3 pro Schlag. Für Triolen-Flows („Migos-Flow“).'],
+      [24, '16tel-Triolen', '24 Kästchen pro Takt, je 6 pro Schlag. Für schnelle Triolen.']
+    ];
+    openSheet('<h3>Raster: Wie fein ist der Takt unterteilt?</h3><p class="muted">Jede Zeile ist ein Takt mit 4 Schlägen. Das Raster teilt ihn in Kästchen – in jedes Kästchen kommt eine Silbe. Deine Positionen bleiben beim Umschalten erhalten.</p>' +
+      '<div class="sheet-list">' + opts.map(function (o) {
+        return '<button data-act="sub" data-v="' + o[0] + '" data-help="sub-' + o[0] + '"' + (cur === o[0] ? ' class="on-item"' : '') + '><span class="ic">' + (cur === o[0] ? '●' : '○') + '</span><span><b>' + o[1] + '</b><br><span class="muted">' + o[2] + '</span></span></button>';
+      }).join('') + '</div>');
   }
 
   function sylDeco(i, k, A, ln) {
@@ -558,29 +593,29 @@
 
   function lineHtml(i, A) {
     var s = S.cur, ln = s.lines[i], a = A.analyses[i], kind = a.kind, L = S.settings.layers;
-    if (kind === 'heading') return '<div class="lsec" data-l="' + i + '">' + esc(ln.text.trim().replace(/^\[|\]$/g, '')) + '</div>';
+    if (kind === 'heading') return '<div class="lsec" data-l="' + i + '" data-help="section">' + esc(ln.text.trim().replace(/^\[|\]$/g, '')) + '</div>';
     if (kind === 'empty') return '<div class="lgap"></div>';
     var bars = A.tl.bars[i], sub = s.subdivision, cells = sub * bars, start = A.tl.starts[i];
     var n = a.syllables.length;
     var loopOn = T.loopLine === i;
     var h = '<div class="lcard' + (loopOn ? ' loop' : '') + '" data-l="' + i + '"><div class="lhead">' +
-      '<span class="lno">T' + (start + 1) + (bars > 1 ? '–' + (start + bars) : '') + '</span>';
+      '<span class="lno" data-help="barno">Takt ' + (start + 1) + (bars > 1 ? '–' + (start + bars) : '') + '</span>';
     if (kind === 'pause') {
-      h += '<span class="muted">Pause' + (bars > 1 ? ' · ' + bars + ' Takte' : '') + '</span><span class="grow"></span>' +
-        '<button class="lmenu" data-act="line-menu" aria-label="Zeilen-Menü">⋯</button></div>';
+      h += '<span class="muted" data-help="pause">Pause' + (bars > 1 ? ' · ' + bars + ' Takte' : '') + '</span><span class="grow"></span>' +
+        '<button class="lmenu" data-act="line-menu" data-help="line-menu" aria-label="Zeilen-Menü">⋯</button></div>';
       if (L.grid) h += gridHtml(i, A, [], cells, sub);
       return h + '</div>';
     }
-    if (L.count) h += '<span class="badge' + (n > cells ? ' over' : '') + '" title="Silben">' + n + '</span>';
+    if (L.count) h += '<span class="badge' + (n > cells ? ' over' : '') + '" data-help="' + (n > cells ? 'count-over' : 'count') + '">' + n + ' Silben</span>';
     var sch = A.rhymes.scheme[i];
-    if (L.rhymes && sch) h += '<span class="scheme" style="--sc:var(--r' + ((sch.charCodeAt(0) - 65) % 12) + ')" title="Reimschema">' + sch + '</span>';
-    if (bars > 1) h += '<span class="pill">' + bars + ' Takte</span>';
-    h += '<span class="grow"></span><button class="lmenu" data-act="line-menu" aria-label="Zeilen-Menü">⋯</button></div>';
+    if (L.rhymes && sch) h += '<span class="scheme" style="--sc:var(--r' + ((sch.charCodeAt(0) - 65) % 12) + ')" data-help="scheme">Reim ' + sch + '</span>';
+    if (bars > 1) h += '<span class="pill" data-help="bars">' + bars + ' Takte</span>';
+    h += '<span class="grow"></span><button class="lmenu" data-act="line-menu" data-help="line-menu" aria-label="Zeilen-Menü">⋯</button></div>';
     // Silben-Chips
     var showBr = L.breaths;
     var brSet = {};
     (a.breaths || []).forEach(function (k) { brSet[k] = true; });
-    var brChip = function (k) { return showBr ? '<span class="chip breath" data-b="' + k + '" title="Atempause">’</span>' : ''; };
+    var brChip = function (k) { return showBr ? '<span class="chip breath" data-b="' + k + '" data-help="breath">’</span>' : ''; };
     h += '<div class="chips">';
     if (brSet[-1]) h += brChip(-1);
     a.words.forEach(function (w) {
@@ -592,7 +627,7 @@
         if (m.pos === null || m.pos === undefined) d.cls.push('unplaced');
         if (S.sel && S.sel.line === i && S.sel.syl === k) d.cls.push('sel');
         var cAttr = (m.pos !== null && m.pos !== undefined) ? ' data-c="' + Math.min(C.tickToCell(m.pos, sub), cells - 1) + '"' : '';
-        h += '<span class="chip ' + d.cls.join(' ') + '" data-s="' + k + '"' + cAttr + (d.style ? ' style="' + d.style + '"' : '') + '>' + esc(a.syllables[k].t) + '</span>';
+        h += '<span class="chip ' + d.cls.join(' ') + '" data-s="' + k + '" data-help="chip"' + cAttr + (d.style ? ' style="' + d.style + '"' : '') + '>' + esc(a.syllables[k].t) + '</span>';
       }
       h += '</span>';
       if (brSet[w.first + w.syl.length - 1]) h += brChip(w.first + w.syl.length - 1);
@@ -659,7 +694,7 @@
           cls.push('br');
           inner = '<b class="brm">’</b>';
         }
-        h += '<div class="' + cls.join(' ') + '" data-c="' + cell + '"' + (style ? ' style="' + style + '"' : '') + '><i>' + C.countLabel(cell % sub, sub) + '</i>' + inner + '</div>';
+        h += '<div class="' + cls.join(' ') + '" data-c="' + cell + '" data-help="' + (brCell[cell] && !list.length ? 'breath-cell' : (brTight[cell] ? 'breath-tight' : 'cell')) + '"' + (style ? ' style="' + style + '"' : '') + '><i>' + C.countLabel(cell % sub, sub) + '</i>' + inner + '</div>';
       }
       h += '</div>';
     }
@@ -718,9 +753,17 @@
     return a.syllables[k] ? a.syllables[k].w : -1;
   }
 
+  var viewHintShown = false;
+  function viewModeHint() {
+    if (viewHintShown) return;
+    viewHintShown = true;
+    toast('Zum Ändern oben auf „Bearbeiten“ tippen', { label: 'Bearbeiten', fn: function () { S.flowMode = 'edit'; renderFlow(); } });
+  }
+
   function onChip(i, k) {
     var ln = S.cur.lines[i];
     if (!ln.syl[k]) return;
+    if (!isEdit()) { viewModeHint(); return; }
     if (S.tool === 'breath') { toggleBreathAt(i, getAn().analyses[i].syllables[k].w); return; }
     if (S.tool === 'place') {
       if (S.sel && S.sel.line === i && S.sel.syl === k) S.sel = null;
@@ -746,6 +789,7 @@
   }
 
   function onCell(i, c) {
+    if (!isEdit()) { viewModeHint(); return; }
     var ln = S.cur.lines[i], sub = S.cur.subdivision;
     var tick = C.cellToTick(c, sub);
     var inCell = [];
@@ -812,19 +856,19 @@
 
   function renderSelbar() {
     var bar = $('#selbar');
-    var show = S.view === 'flow' && S.tool === 'place' && S.sel && S.cur;
+    var show = S.view === 'flow' && isEdit() && S.tool === 'place' && S.sel && S.cur;
     if (!show) { bar.classList.add('hidden'); document.body.classList.remove('has-sel'); return; }
     var A = getAn(), a = A.analyses[S.sel.line];
     if (!a || !a.syllables[S.sel.syl]) { S.sel = null; bar.classList.add('hidden'); document.body.classList.remove('has-sel'); return; }
     var syl = a.syllables[S.sel.syl], m = S.cur.lines[S.sel.line].syl[S.sel.syl];
     var where = (m.pos === null || m.pos === undefined) ? 'nicht gesetzt' : 'auf ' + posLabel(m.pos, S.cur.subdivision);
-    bar.innerHTML = '<div class="info"><b>„' + esc(syl.core) + '“</b> <span class="muted">' + (S.sel.syl + 1) + '/' + a.syllables.length + ' · ' + where + '</span></div>' +
-      '<button class="btn sm icon" data-act="sel-move" data-v="-1" aria-label="Ein Feld nach links">◀</button>' +
-      '<button class="btn sm icon" data-act="sel-move" data-v="1" aria-label="Ein Feld nach rechts">▶</button>' +
-      '<button class="btn sm icon" data-act="sel-clear" aria-label="Aus dem Raster nehmen">⌫</button>' +
-      '<button class="btn sm icon" data-act="sel-breath" title="Atempause nach diesem Wort" aria-label="Atempause nach diesem Wort">’</button>' +
-      '<button class="btn sm" data-act="word-edit">Silben</button>' +
-      '<button class="btn sm icon" data-act="sel-done" aria-label="Fertig">✓</button>';
+    bar.innerHTML = '<div class="info" data-help="sel-info"><b>„' + esc(syl.core) + '“</b> <span class="muted">' + (S.sel.syl + 1) + '/' + a.syllables.length + ' · ' + where + '</span></div>' +
+      '<button class="btn sm icon" data-act="sel-move" data-v="-1" data-help="sel-left" aria-label="Ein Kästchen nach links">◀</button>' +
+      '<button class="btn sm icon" data-act="sel-move" data-v="1" data-help="sel-right" aria-label="Ein Kästchen nach rechts">▶</button>' +
+      '<button class="btn sm icon" data-act="sel-clear" data-help="sel-clear" aria-label="Aus dem Raster nehmen">⌫</button>' +
+      '<button class="btn sm icon" data-act="sel-breath" data-help="sel-breath" aria-label="Atempause nach diesem Wort">’</button>' +
+      '<button class="btn sm" data-act="word-edit" data-help="word-edit">Silben</button>' +
+      '<button class="btn sm icon" data-act="sel-done" data-help="sel-done" aria-label="Fertig">✓</button>';
     bar.classList.remove('hidden');
     document.body.classList.add('has-sel');
   }
@@ -880,7 +924,7 @@
     function tg(key, label, sub) {
       return '<button class="toggle' + (L[key] ? ' on' : '') + '" data-act="layer" data-v="' + key + '">' + label + (sub ? ' <span class="muted">' + sub + '</span>' : '') + '</button>';
     }
-    var h = '<h3>Ebenen ein-/ausblenden</h3><div class="row">' +
+    var h = '<h3>Anzeige: Was soll zu sehen sein?</h3><p class="muted">Jeder Schalter blendet eine Sache ein oder aus. Gedrückt halten erklärt ihn.</p><div class="row">' +
       tg('count', 'Silbenzahl') + tg('grid', 'Raster') + tg('labels', 'Zählzeiten') + '</div>' +
       '<hr class="sep"><div class="row">' + tg('rhymes', 'Reime', 'auto') + tg('vowels', 'Vokalklänge', 'auto') + tg('stress', 'Betonungen') + tg('breaths', 'Atempausen ’') + '</div>' +
       '<p class="muted">Reime: gleiche Farbe = gleicher Reimklang (auch mehrsilbig), Buchstabe = Reimschema am Zeilenende. Vokalklänge: farbige Unterstreichung je Vokal.</p>' +
@@ -912,6 +956,13 @@
 
   function lineMenu(i) {
     var A = getAn(), kind = A.kinds[i], bars = A.tl.bars[i];
+    if (!isEdit()) {
+      openSheet('<h3>Takt ' + (A.tl.starts[i] + 1) + ' · ' + esc(S.cur.lines[i].text.slice(0, 40)) + '</h3><div class="sheet-list">' +
+        '<button data-act="line-play" data-l="' + i + '"><span class="ic">▶</span>Ab hier abspielen</button>' +
+        '<button data-act="line-loop" data-l="' + i + '"><span class="ic">🔁</span>' + (T.loopLine === i ? 'Loop beenden' : 'Diese Zeile in Schleife abspielen') + '</button>' +
+        '<button data-act="flow-mode" data-v="edit"><span class="ic">✎</span>Bearbeiten (Silben setzen, Takte, Tap-Aufnahme …)</button></div>');
+      return;
+    }
     var h = '<h3>Takt ' + (A.tl.starts[i] + 1) + ' · ' + esc(S.cur.lines[i].text.slice(0, 40)) + '</h3>' +
       '<div class="row" style="margin-bottom:8px"><span class="muted">Takte für diese Zeile:</span><div class="seg">' +
       [1, 2, 3, 4].map(function (b) { return '<button data-act="line-bars" data-l="' + i + '" data-v="' + b + '" class="' + (bars === b ? 'on' : '') + '">' + b + '</button>'; }).join('') +
@@ -923,7 +974,7 @@
         '<button data-act="line-stress" data-l="' + i + '"><span class="ic">´</span>Betonung vorschlagen</button>';
     }
     h += '<button data-act="line-play" data-l="' + i + '"><span class="ic">▶</span>Ab hier abspielen</button>' +
-      '<button data-act="line-loop" data-l="' + i + '"><span class="ic">🔁</span>' + (T.loopLine === i ? 'Loop beenden' : 'Diese Zeile loopen') + '</button>';
+      '<button data-act="line-loop" data-l="' + i + '"><span class="ic">🔁</span>' + (T.loopLine === i ? 'Loop beenden' : 'Diese Zeile in Schleife abspielen') + '</button>';
     if (kind === 'lyric') h += '<button data-act="tap-line" data-l="' + i + '"><span class="ic">●</span>Tap-Aufnahme ab hier</button>';
     h += '</div>';
     openSheet(h);
@@ -1149,12 +1200,15 @@
     var el = $('#mini');
     var show = S.cur && (S.view === 'flow' || S.view === 'text');
     if (!show) { el.classList.add('hidden'); document.body.classList.remove('has-mini'); return; }
-    el.innerHTML = '<button class="pbtn" data-act="play" aria-label="Abspielen/Pause">' + (T.playing ? '❚❚' : '▶') + '</button>' +
-      '<div class="pos" id="miniPos">' + esc(posText()) + '</div>' +
-      '<button class="btn sm icon' + (S.settings.metronome ? ' on' : '') + '" data-act="metro-toggle" title="Metronom">𝅘𝅥</button>' +
-      '<button class="btn sm icon' + (T.loopLine >= 0 ? ' on' : '') + '" data-act="mini-loop" title="Aktuelle Zeile loopen">🔁</button>' +
-      '<button class="btn sm icon' + (S.settings.follow ? ' on' : '') + '" data-act="follow-toggle" title="Mitscrollen">⇣</button>' +
-      '<button class="btn sm icon" data-act="prompter" title="Teleprompter">▣</button>';
+    var mb = function (act, icon, label, on, help) {
+      return '<button class="mbtn' + (on ? ' on' : '') + '" data-act="' + act + '" data-help="' + help + '"><span class="mi">' + icon + '</span><span class="ml">' + label + '</span></button>';
+    };
+    el.innerHTML = '<button class="pbtn" data-act="play" data-help="play" aria-label="Abspielen/Pause">' + (T.playing ? '❚❚' : '▶') + '</button>' +
+      '<div class="pos" id="miniPos" data-help="mini-pos">' + esc(posText()) + '</div>' +
+      mb('metro-toggle', '♩', 'Klick', S.settings.metronome, 'metro') +
+      mb('mini-loop', '🔁', 'Loop', T.loopLine >= 0, 'loop') +
+      mb('follow-toggle', '⇣', 'Folgen', S.settings.follow, 'follow') +
+      mb('prompter', '▣', 'Prompter', false, 'prompter');
     el.classList.remove('hidden');
     document.body.classList.add('has-mini');
   }
@@ -1174,55 +1228,56 @@
     var v = $('#v-beat');
     if (!S.cur) { v.innerHTML = noSong('einen Beat zu hinterlegen'); return; }
     var s = S.cur, info = s.beatInfo;
-    var h = '<div class="card"><h3>Beat</h3>';
+    var h = pageTip('beat') + '<div class="card"><h3>Beat</h3>';
     if (s.beat) {
       h += '<div class="row"><div class="grow"><b>' + esc(s.beat.name) + '</b><div class="muted">' + fmtBytes(s.beat.size) + (T.duration ? ' · ' + fmtTime(T.duration) : '') +
         (T.analyzing ? ' · analysiere…' : '') + '</div></div>' +
-        '<button class="btn sm" data-act="beat-load">Ersetzen</button><button class="btn sm danger" data-act="beat-remove">Entfernen</button></div>';
+        '<button class="btn sm" data-act="beat-load" data-help="beat-load">Ersetzen</button><button class="btn sm danger" data-act="beat-remove" data-help="beat-remove">Entfernen</button></div>';
     } else {
       h += '<p class="muted">Lade einen Beat (MP3 oder WAV). Er wird nur in diesem Browser gespeichert. Ohne Beat läuft das Raster mit Metronom.</p>' +
-        '<button class="btn pri" data-act="beat-load">♫ Beat laden (MP3/WAV)</button>';
+        '<button class="btn pri" data-act="beat-load" data-help="beat-load">♫ Beat laden (MP3/WAV)</button>';
     }
-    h += '<div class="wave" id="wave" style="margin-top:12px"><canvas id="waveCanvas"></canvas></div>' +
-      '<div class="transport"><button class="btn icon" data-act="seek-bar" data-v="-1" aria-label="Einen Takt zurück">⏮</button>' +
-      '<button class="bigplay" id="bigPlay" data-act="play" aria-label="Abspielen/Pause">' + (T.playing ? '❚❚' : '▶') + '</button>' +
-      '<button class="btn icon" data-act="seek-bar" data-v="1" aria-label="Einen Takt vor">⏭</button></div>' +
-      '<div class="clock" id="clock">' + esc(posText()) + '</div>' +
-      '<label class="f" style="margin-top:12px">Wiedergabe-Tempo <span id="rateVal">' + Math.round(T.rate * 100) + ' %</span></label>' +
-      '<input type="range" id="rate" min="50" max="125" step="5" value="' + Math.round(T.rate * 100) + '">' +
+    h += '<div class="wave" id="wave" data-help="wave" style="margin-top:12px"><canvas id="waveCanvas"></canvas></div>' +
+      '<div class="transport"><button class="btn icon" data-act="seek-bar" data-v="-1" data-help="seek-back" aria-label="Einen Takt zurück">⏮</button>' +
+      '<button class="bigplay" id="bigPlay" data-act="play" data-help="play" aria-label="Abspielen/Pause">' + (T.playing ? '❚❚' : '▶') + '</button>' +
+      '<button class="btn icon" data-act="seek-bar" data-v="1" data-help="seek-fwd" aria-label="Einen Takt vor">⏭</button></div>' +
+      '<div class="clock" id="clock" data-help="mini-pos">' + esc(posText()) + '</div>' +
+      '<label class="f" style="margin-top:12px" data-help="rate">Abspielgeschwindigkeit <span id="rateVal">' + Math.round(T.rate * 100) + ' %</span></label>' +
+      '<input type="range" id="rate" min="50" max="125" step="5" value="' + Math.round(T.rate * 100) + '" data-help="rate">' +
       '</div>';
 
-    h += '<div class="card"><h3>Tempo & Takt</h3>' +
-      '<label class="f">BPM</label><div class="row"><div class="numbox"><button class="btn icon" data-act="bpm-step" data-v="-1">−</button>' +
-      '<input type="number" id="bpm" min="40" max="240" step="0.1" value="' + s.bpm + '" inputmode="decimal">' +
-      '<button class="btn icon" data-act="bpm-step" data-v="1">＋</button></div>' +
-      '<button class="btn" data-act="tap-tempo" id="tapTempo">Tap-Tempo</button>' +
-      (s.beat ? '<button class="btn" data-act="bpm-detect"' + (T.analyzing ? ' disabled' : '') + '>Erkennen</button>' : '') + '</div>';
+    h += '<div class="card"><h3>Tempo</h3>' +
+      '<label class="f" data-help="bpm">Tempo in BPM (Schläge pro Minute)</label><div class="row"><div class="numbox"><button class="btn icon" data-act="bpm-step" data-v="-1" data-help="bpm-step">−</button>' +
+      '<input type="number" id="bpm" min="40" max="240" step="0.1" value="' + s.bpm + '" inputmode="decimal" data-help="bpm">' +
+      '<button class="btn icon" data-act="bpm-step" data-v="1" data-help="bpm-step">＋</button></div>' +
+      '<button class="btn" data-act="tap-tempo" id="tapTempo" data-help="tap-tempo">Im Takt tippen</button>' +
+      (s.beat ? '<button class="btn" data-act="bpm-detect" data-help="bpm-detect"' + (T.analyzing ? ' disabled' : '') + '>Erkennen</button>' : '') + '</div>';
     if (info && info.candidates) {
-      h += '<div class="cands"><span class="muted">Vorschlag:</span>' + info.candidates.map(function (c) {
-        return '<button class="btn sm' + (Number(c) === Number(s.bpm) ? ' on' : '') + '" data-act="bpm-set" data-v="' + c + '">' + c + '</button>';
+      h += '<div class="cands"><span class="muted">Erkannt:</span>' + info.candidates.map(function (c) {
+        return '<button class="btn sm' + (Number(c) === Number(s.bpm) ? ' on' : '') + '" data-act="bpm-set" data-v="' + c + '" data-help="bpm-cand">' + c + '</button>';
       }).join('') + (info.confidence !== undefined ? '<span class="muted">Sicherheit ' + Math.round(info.confidence * 100) + ' %</span>' : '') + '</div>';
     }
-    h += '<hr class="sep"><label class="f">Takt 1 (Downbeat) liegt bei</label>' +
-      '<div class="row"><div class="numbox"><input type="number" id="offset" step="1" value="' + Math.round(s.offsetMs || 0) + '" inputmode="numeric"><span class="muted" style="align-self:center">ms</span></div>' +
-      '<button class="btn pri" data-act="downbeat-now">Takt 1 = jetzt</button></div>' +
+    h += '</div><div class="card"><h3>Wo ist die „Eins“?</h3>' +
+      '<p class="muted">Damit das Raster zum Beat passt, muss die App wissen, wo Takt 1 beginnt. Spiel den Beat ab und tippe beim ersten starken Schlag auf <b>Takt 1 = jetzt</b>. Danach mit Metronom prüfen und bei Bedarf verschieben.</p>' +
+      '<div class="row"><button class="btn pri" data-act="downbeat-now" data-help="downbeat-now">Takt 1 = jetzt</button>' +
+      '<div class="numbox"><input type="number" id="offset" step="1" value="' + Math.round(s.offsetMs || 0) + '" inputmode="numeric" data-help="offset"><span class="muted" style="align-self:center">ms</span></div></div>' +
       '<div class="row" style="margin-top:8px">' +
-      '<button class="btn sm" data-act="offset-step" data-v="-10">−10 ms</button><button class="btn sm" data-act="offset-step" data-v="10">+10 ms</button>' +
-      '<button class="btn sm" data-act="offset-beat" data-v="-1">− 1 Schlag</button><button class="btn sm" data-act="offset-beat" data-v="1">+ 1 Schlag</button>' +
-      (info && info.offset !== undefined ? '<button class="btn sm" data-act="offset-suggest">Vorschlag (' + Math.round(info.offset * 1000) + ' ms)</button>' : '') + '</div>' +
-      '<label class="f" style="margin-top:12px">Text beginnt in Takt</label><div class="numbox"><button class="btn icon" data-act="intro-step" data-v="-1">−</button>' +
-      '<input type="number" id="intro" min="1" step="1" value="' + ((s.introBars || 0) + 1) + '" inputmode="numeric">' +
-      '<button class="btn icon" data-act="intro-step" data-v="1">＋</button></div>' +
-      '<p class="muted">So geht\'s: Beat abspielen, beim ersten „Eins“ auf <b>Takt 1 = jetzt</b> tippen, dann mit ±10 ms feinjustieren, bis das Metronom sitzt. Hat der Beat ein Intro, stell ein, in welchem Takt dein Text einsetzt.</p>' +
+      '<button class="btn sm" data-act="offset-step" data-v="-10" data-help="offset-step">10 ms früher</button><button class="btn sm" data-act="offset-step" data-v="10" data-help="offset-step">10 ms später</button>' +
+      '<button class="btn sm" data-act="offset-beat" data-v="-1" data-help="offset-beat">1 Schlag früher</button><button class="btn sm" data-act="offset-beat" data-v="1" data-help="offset-beat">1 Schlag später</button>' +
+      (info && info.offset !== undefined ? '<button class="btn sm" data-act="offset-suggest" data-help="offset-suggest">Erkannten Wert nehmen (' + Math.round(info.offset * 1000) + ' ms)</button>' : '') + '</div>' +
+      '<label class="f" style="margin-top:14px" data-help="intro">Dein Text beginnt in Takt</label><div class="numbox"><button class="btn icon" data-act="intro-step" data-v="-1" data-help="intro">−</button>' +
+      '<input type="number" id="intro" min="1" step="1" value="' + ((s.introBars || 0) + 1) + '" inputmode="numeric" data-help="intro">' +
+      '<button class="btn icon" data-act="intro-step" data-v="1" data-help="intro">＋</button></div>' +
+      '<p class="muted">Hat der Beat ein Intro, stell hier ein, in welchem Takt du einsetzt.</p>' +
       '</div>';
 
     h += '<div class="card"><h3>Wiedergabe</h3><div class="row">' +
-      '<button class="toggle' + (S.settings.metronome ? ' on' : '') + '" data-act="metro-toggle">𝅘𝅥 Metronom</button>' +
-      '<button class="toggle' + (S.settings.preroll ? ' on' : '') + '" data-act="preroll-toggle">1 Takt Vorlauf</button>' +
-      '<button class="toggle' + (S.settings.follow ? ' on' : '') + '" data-act="follow-toggle">Mitscrollen</button>' +
-      (T.loopLine >= 0 ? '<button class="toggle on" data-act="loop-off">🔁 Loop aus</button>' : '') +
-      '</div><label class="f" style="margin-top:12px">Metronom-Lautstärke</label>' +
-      '<input type="range" id="metroVol" min="0" max="1" step="0.05" value="' + S.settings.metroVol + '"></div>';
+      '<button class="toggle' + (S.settings.metronome ? ' on' : '') + '" data-act="metro-toggle" data-help="metro">♩ Metronom-Klick</button>' +
+      '<button class="toggle' + (S.settings.preroll ? ' on' : '') + '" data-act="preroll-toggle" data-help="preroll">1 Takt Vorlauf</button>' +
+      '<button class="toggle' + (S.settings.follow ? ' on' : '') + '" data-act="follow-toggle" data-help="follow">Mitscrollen</button>' +
+      (T.loopLine >= 0 ? '<button class="toggle on" data-act="loop-off" data-help="loop">🔁 Schleife aus</button>' : '') +
+      '</div><label class="f" style="margin-top:12px" data-help="metro-vol">Lautstärke Metronom</label>' +
+      '<input type="range" id="metroVol" min="0" max="1" step="0.05" value="' + S.settings.metroVol + '" data-help="metro-vol"></div>';
     v.innerHTML = h;
     setupWave();
     drawWave(true);
@@ -1596,6 +1651,9 @@
       h += '<div class="row" style="margin-top:12px"><button class="btn" data-act="prompter">▣ Teleprompter</button><button class="btn" data-act="print">⎙ Drucken / PDF</button>' +
         '<button class="btn" data-act="txt-song" data-id="' + S.cur.id + '">⇩ Text exportieren</button></div></div>';
     }
+    h = '<div class="card"><h3>Hilfe</h3><p class="muted">Jeden Knopf kannst du gedrückt halten, dann wird er erklärt.</p><div class="row">' +
+      '<button class="btn" data-act="intro-open">Einführung ansehen</button><button class="btn" data-act="help-mode">? Erklär-Modus</button>' +
+      '<button class="btn" data-act="tips-reset">Tipps wieder anzeigen</button></div></div>' + h;
     h += '<div class="card"><h3>Reimfinder</h3><p class="muted">Sucht in all deinen eigenen Texten nach Wörtern mit gleichem Reimklang – komplett offline.</p>' +
       '<input type="search" id="rhymeQ" placeholder="Wort eingeben, z. B. Nacht" autocomplete="off" autocapitalize="off"><div id="rhymeRes" style="margin-top:10px"></div></div>';
     if (S.cur) {
@@ -1872,7 +1930,9 @@
         toast('Eingefügt');
       }).catch(function () { toast('Kein Zugriff auf die Zwischenablage – bitte lange ins Textfeld tippen → Einsetzen.'); });
     },
-    'sub': function (el) { S.cur.subdivision = Number(el.dataset.v); touch(S.cur, { noRev: true }); renderFlow(); },
+    'sub': function (el) { S.cur.subdivision = Number(el.dataset.v); touch(S.cur, { noRev: true }); closeSheet(); renderFlow(); toast('Raster: ' + SUB_LABELS[S.cur.subdivision]); },
+    'raster': rasterSheet,
+    'flow-mode': function (el) { closeSheet(); S.flowMode = el.dataset.v; S.sel = null; renderFlow(); renderSelbar(); },
     'tool': function (el) { S.tool = el.dataset.v; S.sel = null; renderFlow(); renderSelbar(); },
     'marker': function (el) { S.marker = Number(el.dataset.v); renderFlow(); },
     'shift-toggle': function () { S.settings.shiftFollowing = !S.settings.shiftFollowing; saveSettings(); renderFlow(); },
@@ -2002,6 +2062,17 @@
       lex()[C.lexKey(parts.join(''))] = parts;
       lexChanged();
     },
+    'intro-next': function () { openIntro(introStep + 1); },
+    'intro-prev': function () { openIntro(introStep - 1); },
+    'intro-skip': closeIntro,
+    'intro-open': function () { openIntro(0); },
+    'tip-close': function (el) {
+      S.settings.tipsSeen[el.dataset.v] = true; saveSettings();
+      var card = el.closest('.tipcard'); if (card) card.remove();
+    },
+    'tips-reset': function () { S.settings.tipsSeen = {}; saveSettings(); toast('Tipps werden wieder angezeigt'); },
+    'help-mode': function () { setHelpMode(!S.helpMode); if (S.helpMode) toast('Erklär-Modus: Tippe auf ein Element'); },
+    'help-mode-off': function () { setHelpMode(false); },
     'theme': function (el) { S.settings.theme = el.dataset.v; applyTheme(); saveSettings(); renderMore(); },
     'copy-word': function (el) {
       var w = el.dataset.v;
@@ -2038,40 +2109,493 @@
     }
   });
 
-  // Ziehen mit der Maus (Desktop): Silbe im Raster auf ein anderes Feld ziehen
-  var drag = null;
+  // ================================================================ Erklärungen (gedrückt halten · Erklär-Modus)
+  /* Schlüssel = data-help, sonst die Aktion (data-act, ggf. mit data-v), sonst #id. */
+  var HELP = {
+    // Navigation & Kopf
+    'nav-library': { t: 'Bibliothek', d: 'Alle deine Songs. Hier öffnest, suchst, sortierst und legst du neue Songs an.' },
+    'nav-text': { t: 'Text', d: 'Hier schreibst oder kopierst du den Songtext rein. Jede Zeile ist ein Takt; links steht, wie viele Silben die Zeile hat.' },
+    'nav-flow': { t: 'Flow', d: 'Dein Text mit Farben (Reime, Betonungen …) und unter jeder Zeile ein Raster, in dem du festlegst, welche Silbe auf welchen Schlag kommt.' },
+    'nav-beat': { t: 'Beat', d: 'Lade einen Beat (MP3/WAV), stell das Tempo ein und lege fest, wo Takt 1 beginnt. Danach läuft die Position im Flow mit.' },
+    'nav-more': { t: 'Mehr', d: 'Statistik, Reimfinder, Versionen, Backup, Wörterbuch, Design und die Einführung.' },
+    'brand': { t: 'Zur Bibliothek', d: 'Bringt dich zurück zur Liste deiner Songs.' },
+    '#saveState': { t: 'Speicherstatus', d: 'Zeigt, ob alles gespeichert ist. Die App speichert automatisch – aber nur in diesem Browser auf diesem Gerät. Für ein Backup: Mehr → Backup exportieren.' },
+    'help-mode': { t: 'Erklär-Modus', d: 'Schaltet den Erklär-Modus ein: Dann löst ein Tipp nichts aus, sondern erklärt das angetippte Element. Nochmal tippen zum Beenden. Tipp: Jeden Knopf kannst du auch einfach gedrückt halten.' },
+    'help-mode-off': { t: 'Erklär-Modus beenden', d: 'Danach funktionieren alle Knöpfe wieder normal.' },
+    // Bibliothek
+    '#q': { t: 'Suche', d: 'Durchsucht Titel, Artist, Tags, Text und Notizen aller Songs.' },
+    'new-song': { t: 'Neuer Song', d: 'Legt einen leeren Song an und öffnet ihn im Bereich Text.' },
+    'lib-status': { t: 'Nach Status filtern', d: 'Zeigt nur Songs mit diesem Status (Idee, Entwurf, Fertig). Den Status stellst du im Bereich Text ein.' },
+    '#libSort': { t: 'Sortierung', d: 'Reihenfolge der Songs: zuletzt bearbeitet, neueste zuerst oder alphabetisch.' },
+    'lib-tag': { t: 'Tag-Filter', d: 'Zeigt nur Songs mit diesem Tag. Nochmal tippen hebt den Filter auf. Tags vergibst du im Bereich Text.' },
+    'open-song': { t: 'Song öffnen', d: 'Öffnet den Song. Songs mit Text starten im Flow, leere Songs im Bereich Text.' },
+    'song-menu': { t: 'Song-Menü', d: 'Duplizieren, als Textdatei exportieren oder in den Papierkorb legen.' },
+    'lib-trash': { t: 'Papierkorb', d: 'Gelöschte Songs landen erst hier und lassen sich wiederherstellen. Endgültig gelöscht wird nur von hier aus.' },
+    'export': { t: 'Backup exportieren', d: 'Speichert alle Songs als Datei. Leg sie z. B. in iCloud oder Google Drive ab – die App selbst hat keine Cloud. Mit „Beats mit exportieren“ landen auch die Audiodateien darin.' },
+    'dup-song': { t: 'Duplizieren', d: 'Legt eine Kopie des Songs an (ohne Beat), z. B. um eine zweite Fassung auszuprobieren.' },
+    'txt-song': { t: 'Als Text exportieren', d: 'Speichert den Text als .txt-Datei, mit der Silbenzahl hinter jeder Zeile.' },
+    'trash-song': { t: 'In den Papierkorb', d: 'Verschiebt den Song in den Papierkorb. Dort kannst du ihn wiederherstellen.' },
+    'restore-song': { t: 'Wiederherstellen', d: 'Holt den Song aus dem Papierkorb zurück in die Bibliothek.' },
+    'purge-song': { t: 'Endgültig löschen', d: 'Löscht den Song samt Beat und Versionen für immer.' },
+    // Text
+    '#fTitle': { t: 'Titel', d: 'Name des Songs, wie er in der Bibliothek erscheint.' },
+    '#fArtist': { t: 'Artist / Feature', d: 'Optional: wer rappt oder wer gefeatured ist.' },
+    '#fStatus': { t: 'Status', d: 'Wie weit der Song ist: Idee, Entwurf oder Fertig. Danach kannst du in der Bibliothek filtern.' },
+    '#fTags': { t: 'Tags', d: 'Stichwörter mit Komma getrennt, z. B. „storytelling, album“. In der Bibliothek kannst du danach filtern.' },
+    'paste': { t: 'Einfügen', d: 'Fügt Text aus der Zwischenablage an der Cursorposition ein. Geht auch per langem Tippen ins Textfeld → Einsetzen.' },
+    '#ed': { t: 'Songtext', d: 'Jede Zeile ist ein Takt. [Hook] oder [Part 1] als eigene Zeile wird eine Abschnitts-Überschrift. „/“ zwischen zwei Wörtern ist eine Atempause, eine Zeile nur mit „-“ ein Pausentakt.' },
+    '#gutter': { t: 'Silbenzahl', d: 'Die Zahl neben jeder Zeile ist ihre Silbenzahl. § markiert eine Überschrift, – einen Pausentakt.' },
+    '#fNotes': { t: 'Notizen', d: 'Platz für Ideen, Punchlines und Reimsammlungen. Wird mit dem Song gespeichert und durchsucht.' },
+    // Flow – Kopf
+    'mode-view': { t: 'Ansehen', d: 'Zeigt Text, Farben und Raster ohne Werkzeuge. Hier kannst du nichts verstellen – ideal zum Lesen, Üben und Abspielen.' },
+    'mode-edit': { t: 'Bearbeiten', d: 'Blendet die Werkzeuge ein: Silben ins Raster ziehen, Betonungen, Marker und Atempausen setzen.' },
+    'layers': { t: 'Anzeige', d: 'Hier schaltest du einzeln ein oder aus, was angezeigt wird: Silbenzahl, Raster, Reime, Vokalklänge, Betonungen, Atempausen und jede Markerfarbe.' },
+    'legend': { t: 'Legende', d: 'Erklärt die Farben und Zeichen, die gerade sichtbar sind. Antippen öffnet die Anzeige-Einstellungen.' },
+    'flow-menu': { t: 'Weitere Aktionen', d: 'Alle Zeilen automatisch setzen, Betonungen vorschlagen, Raster leeren, Tap-Aufnahme, Teleprompter und Drucken.' },
+    'undo': { t: 'Rückgängig', d: 'Macht deine letzte Änderung im Flow rückgängig (mehrfach möglich).' },
+    'raster': { t: 'Raster', d: 'Legt fest, in wie viele Kästchen ein Takt geteilt ist: 8tel (8), 16tel (16, Standard), 32tel (32) oder Triolen. Deine Positionen bleiben beim Umschalten erhalten.' },
+    'sub-8': { t: '8tel-Raster', d: '8 Kästchen pro Takt – 2 pro Schlag. Für langsame, entspannte Flows.' },
+    'sub-16': { t: '16tel-Raster', d: '16 Kästchen pro Takt – 4 pro Schlag (1 e + a). Der Standard für Rap.' },
+    'sub-32': { t: '32tel-Raster', d: '32 Kästchen pro Takt in zwei Reihen. Für sehr schnelle Passagen.' },
+    'sub-12': { t: '8tel-Triolen', d: '12 Kästchen pro Takt – 3 pro Schlag. Für Triolen-Flows.' },
+    'sub-24': { t: '16tel-Triolen', d: '24 Kästchen pro Takt – 6 pro Schlag. Für schnelle Triolen.' },
+    'tool-place': { t: 'Werkzeug: Setzen', d: 'Silbe gedrückt halten, bis sie sich anhebt, dann auf ein Kästchen ziehen. Oder: leeres Kästchen antippen = nächste freie Silbe kommt dorthin. Silbe antippen = auswählen (unten erscheinen Pfeile zum Verschieben).' },
+    'tool-stress': { t: 'Werkzeug: Akzent', d: 'Silbe antippen = betont/unbetont. Betonte Silben bekommen ein ´ und sind fett – so siehst du, wo dein Flow Druck macht.' },
+    'tool-marker': { t: 'Werkzeug: Marker', d: 'Farbe wählen und Silben antippen, um sie frei zu markieren – z. B. für Binnenreime oder Wortspiele. Gleiche Farbe nochmal antippen entfernt den Marker.' },
+    'tool-breath': { t: 'Werkzeug: Atem', d: 'Silbe antippen = Atempause nach diesem Wort setzen oder entfernen. Im Text erscheint dafür ein „/“.' },
+    'shift': { t: 'Mitschieben', d: 'Ist das an, rutschen beim Verschieben einer Silbe alle späteren Silben der Zeile mit – der Rest deines Flows bleibt so im gleichen Abstand.' },
+    'whole-word': { t: 'Ganzes Wort', d: 'Ist das an, markiert ein Tipp alle Silben des Wortes statt nur einer.' },
+    'marker-color': { t: 'Markerfarbe', d: 'Wähle die Farbe, mit der du Silben markierst. Unter Anzeige kannst du jede Farbe einzeln ausblenden.' },
+    'eraser': { t: 'Radierer', d: 'Entfernt Marker von den Silben, die du antippst.' },
+    // Flow – Zeile
+    'section': { t: 'Abschnitt', d: 'Eine Überschrift aus dem Text, z. B. [Hook] oder [Part 1]. Sie zählt nicht als Takt.' },
+    'barno': { t: 'Taktnummer', d: 'In welchem Takt des Songs diese Zeile liegt. Daraus berechnet die App, wann die Zeile im Beat dran ist.' },
+    'count': { t: 'Silben', d: 'So viele Silben hat die Zeile. Falsch gezählt? Silbe antippen (Bearbeiten → Setzen) → „Silben“ → korrigieren.' },
+    'count-over': { t: 'Zu viele Silben', d: 'Die Zeile hat mehr Silben als das Raster Kästchen hat. Wähl ein feineres Raster (z. B. 32tel) oder gib der Zeile 2 Takte (⋯ an der Zeile).' },
+    'scheme': { t: 'Reimschema', d: 'Zeilen mit dem gleichen Buchstaben reimen am Ende aufeinander (z. B. A A B B = Paarreim). Wird automatisch erkannt.' },
+    'bars': { t: 'Länge der Zeile', d: 'Diese Zeile ist länger als ein Takt. Ändern über ⋯ an der Zeile → „Takte für diese Zeile“.' },
+    'pause': { t: 'Pausentakt', d: 'Ein Takt ohne Text (im Text eine Zeile mit nur „-“). Gut für Pausen zwischen Parts.' },
+    'line-menu': { t: 'Zeilen-Menü', d: 'Ab hier abspielen, diese Zeile in Schleife abspielen, Silben automatisch setzen, Länge in Takten ändern, Tap-Aufnahme starten.' },
+    'chip': { t: 'Silbe', d: 'Farbiger Hintergrund = Reim (gleiche Farbe reimt). ´ = betont. Gestrichelter Rand = steht noch nicht im Raster. Unter Bearbeiten → Setzen: gedrückt halten und auf ein Kästchen ziehen.' },
+    'breath': { t: 'Atempause', d: 'Hier holst du Luft. Setzen/entfernen mit dem Werkzeug Atem oder mit „/“ im Text.' },
+    'cell': { t: 'Kästchen im Raster', d: 'Ein Kästchen = ein Zeitpunkt im Takt. Oben steht die Zählzeit: 1, 2, 3, 4 sind die Schläge, „e + a“ die Stellen dazwischen. Die Silbe darin wird an dieser Stelle gerappt.' },
+    'breath-cell': { t: 'Atempause im Raster', d: 'Hier ist Platz zum Luftholen – zwischen dieser und der nächsten Silbe ist mindestens ein Kästchen frei.' },
+    'breath-tight': { t: 'Keine Zeit zum Atmen', d: 'Vor dieser Silbe soll eine Atempause sein, aber sie folgt direkt auf die vorige. Rück sie ein Kästchen nach hinten, wenn du Luft brauchst.' },
+    // Zeilen-Menü & Flow-Menü
+    'line-auto-seq': { t: 'Nacheinander setzen', d: 'Setzt alle Silben der Zeile direkt hintereinander ab der 1 ins Raster – ein guter Startpunkt.' },
+    'line-auto-stretch': { t: 'Über den Takt strecken', d: 'Verteilt die Silben gleichmäßig über den ganzen Takt.' },
+    'line-auto-clear': { t: 'Raster leeren', d: 'Nimmt alle Silben dieser Zeile aus dem Raster.' },
+    'line-stress': { t: 'Betonung vorschlagen', d: 'Markiert die Silben, die in den Wörtern normalerweise betont werden. Danach von Hand anpassen.' },
+    'line-bars': { t: 'Takte für diese Zeile', d: 'Wie viele Takte die Zeile dauert. Eine lange Zeile bekommt so 2 Takte Platz im Raster.' },
+    'line-play': { t: 'Ab hier abspielen', d: 'Startet Beat bzw. Metronom am Anfang dieser Zeile (mit einem Takt Vorlauf, falls eingeschaltet).' },
+    'line-loop': { t: 'Zeile in Schleife', d: 'Spielt nur diesen Takt immer wieder ab – zum Üben einer Stelle.' },
+    'tap-line': { t: 'Tap-Aufnahme ab hier', d: 'Der Beat läuft, du tippst bei jeder Silbe auf eine große Fläche – die App setzt die Silben automatisch ins Raster.' },
+    'tap-start': { t: 'Tap-Aufnahme', d: 'Tippe im Rhythmus deiner Silben mit, während der Beat läuft. Die App setzt jede Silbe aufs nächste Kästchen.' },
+    'all-auto': { t: 'Alle Zeilen setzen', d: 'Setzt in jeder Zeile die Silben hintereinander ins Raster. Überschreibt deine Positionen (Rückgängig möglich).' },
+    'all-stretch': { t: 'Alle Zeilen strecken', d: 'Verteilt in jeder Zeile die Silben gleichmäßig über den Takt.' },
+    'all-stress': { t: 'Betonungen vorschlagen', d: 'Schlägt für alle Zeilen die üblichen Wortbetonungen vor.' },
+    'all-clear': { t: 'Raster leeren', d: 'Nimmt alle Silben aus dem Raster (Rückgängig möglich).' },
+    'all-unstress': { t: 'Betonungen entfernen', d: 'Löscht alle gesetzten Betonungen.' },
+    'all-unmark': { t: 'Marker entfernen', d: 'Löscht alle Markerfarben.' },
+    'print': { t: 'Drucken / PDF', d: 'Öffnet den Druckdialog mit Text und Raster. Dort kannst du auch „Als PDF sichern“ wählen.' },
+    'prompter': { t: 'Teleprompter', d: 'Großer Text zum Ablesen beim Rappen. Die aktuelle Zeile läuft mit dem Beat mit, der Bildschirm bleibt an.' },
+    // Anzeige
+    'layer-count': { t: 'Silbenzahl', d: 'Zeigt bei jeder Zeile, wie viele Silben sie hat.' },
+    'layer-grid': { t: 'Raster', d: 'Zeigt unter jeder Zeile die Kästchen mit den Zählzeiten.' },
+    'layer-labels': { t: 'Zählzeiten', d: 'Zeigt in den Kästchen oben 1 e + a 2 e + a … – die Stelle im Takt.' },
+    'layer-rhymes': { t: 'Reime (automatisch)', d: 'Färbt Silben mit gleichem Reimklang gleich ein – auch mehrsilbige Reime – und zeigt das Reimschema (Reim A, B …).' },
+    'layer-vowels': { t: 'Vokalklänge (automatisch)', d: 'Unterstreicht jede Silbe in der Farbe ihres Vokals (a, e, i, ai …). So siehst du Assonanzen, auch wenn sie nicht ganz reimen.' },
+    'layer-stress': { t: 'Betonungen', d: 'Zeigt betonte Silben mit ´ und fett.' },
+    'layer-breaths': { t: 'Atempausen', d: 'Zeigt die Atempausen (’) im Text und im Raster.' },
+    'layer-marker': { t: 'Markerfarbe ein/aus', d: 'Blendet die Silben dieser Markerfarbe ein oder aus – jede Farbe einzeln.' },
+    // Auswahl-Leiste
+    'sel-info': { t: 'Ausgewählte Silbe', d: 'Diese Silbe ist ausgewählt. Tippe ein Kästchen in ihrer Zeile an, um sie dorthin zu setzen.' },
+    'sel-left': { t: 'Ein Kästchen früher', d: 'Schiebt die ausgewählte Silbe ein Kästchen nach links.' },
+    'sel-right': { t: 'Ein Kästchen später', d: 'Schiebt die ausgewählte Silbe ein Kästchen nach rechts.' },
+    'sel-clear': { t: 'Aus dem Raster nehmen', d: 'Die Silbe steht danach nicht mehr im Raster (gestrichelt).' },
+    'sel-breath': { t: 'Atempause', d: 'Setzt oder entfernt eine Atempause nach dem Wort dieser Silbe.' },
+    'word-edit': { t: 'Silben korrigieren', d: 'Falls die App ein Wort falsch trennt: hier richtig trennen, z. B. „Mu-se-um“. Gilt dann für alle Songs.' },
+    'sel-done': { t: 'Fertig', d: 'Hebt die Auswahl auf.' },
+    // Player
+    'play': { t: 'Abspielen / Pause', d: 'Startet den Beat – oder, wenn keiner geladen ist, das Metronom. Im Flow leuchtet dabei die aktuelle Zeile und das aktuelle Kästchen.' },
+    'mini-pos': { t: 'Position', d: 'Zeit im Beat und Takt.Schlag, z. B. „T12.3“ = Takt 12, Schlag 3. „Vorlauf“ = vor Takt 1.' },
+    'metro': { t: 'Metronom-Klick', d: 'Klickt auf jeden Schlag (lauter auf der 1). Hilft beim Einstellen von Takt 1 und funktioniert auch ohne Beat.' },
+    'metro-toggle': { t: 'Metronom-Klick', d: 'Klickt auf jeden Schlag (lauter auf der 1). Hilft beim Einstellen von Takt 1 und funktioniert auch ohne Beat.' },
+    'loop': { t: 'Schleife', d: 'Spielt die aktuelle (oder ausgewählte) Zeile immer wieder ab. Nochmal tippen beendet die Schleife.' },
+    'mini-loop': { t: 'Schleife', d: 'Spielt die aktuelle (oder ausgewählte) Zeile immer wieder ab. Nochmal tippen beendet die Schleife.' },
+    'loop-off': { t: 'Schleife aus', d: 'Beendet die Schleife; die Wiedergabe läuft normal weiter.' },
+    'follow': { t: 'Mitscrollen', d: 'Ist das an, scrollt der Flow beim Abspielen automatisch zur aktuellen Zeile.' },
+    'preroll': { t: '1 Takt Vorlauf', d: 'Startet beim Abspielen ab einer Zeile einen Takt früher, damit du reinkommst.' },
+    // Beat
+    'beat-load': { t: 'Beat laden', d: 'Wähle eine MP3- oder WAV-Datei. Sie wird nur in diesem Browser gespeichert, das Tempo wird automatisch erkannt.' },
+    'beat-remove': { t: 'Beat entfernen', d: 'Löscht die Audiodatei aus diesem Song. Text und Flow bleiben.' },
+    'wave': { t: 'Wellenform', d: 'Der Beat als Bild. Antippen oder ziehen = an diese Stelle springen. Die Striche sind Takte, der orange Balken zeigt, wo dein Text liegt.' },
+    'seek-back': { t: 'Einen Takt zurück', d: 'Springt einen Takt zurück.' },
+    'seek-fwd': { t: 'Einen Takt vor', d: 'Springt einen Takt nach vorn.' },
+    'rate': { t: 'Abspielgeschwindigkeit', d: 'Langsamer abspielen zum Üben (50–125 %). Die Tonhöhe bleibt gleich.' },
+    'bpm': { t: 'Tempo (BPM)', d: 'Schläge pro Minute. Muss zum Beat passen, damit das Raster stimmt. Typisch für Rap: 80–100 oder 130–160.' },
+    'bpm-step': { t: 'Tempo ändern', d: 'Erhöht oder senkt das Tempo um 1 BPM.' },
+    'tap-tempo': { t: 'Im Takt tippen', d: 'Tippe mindestens 4-mal im Takt des Beats auf diesen Knopf – die App berechnet daraus das Tempo.' },
+    'bpm-detect': { t: 'Tempo erkennen', d: 'Analysiert den Beat erneut und schlägt ein Tempo vor.' },
+    'bpm-cand': { t: 'Erkanntes Tempo', d: 'Vorschlag aus der Analyse. Oft passt auch das Doppelte oder die Hälfte – nimm den Wert, bei dem das Metronom zum Beat passt.' },
+    'downbeat-now': { t: 'Takt 1 = jetzt', d: 'Spiel den Beat ab und tippe genau beim ersten starken Schlag (der „Eins“) hierauf. Ab dieser Stelle zählt die App die Takte.' },
+    'offset': { t: 'Beginn von Takt 1', d: 'Wo im Beat Takt 1 beginnt, in Millisekunden. Normalerweise setzt du das mit „Takt 1 = jetzt“ und justierst fein nach.' },
+    'offset-step': { t: 'Feinjustieren', d: 'Verschiebt den Beginn von Takt 1 um 10 ms. Nutze das, wenn das Metronom leicht vor oder hinter dem Beat klickt.' },
+    'offset-beat': { t: 'Um einen Schlag verschieben', d: 'Liegt deine „Eins“ einen Schlag daneben (Metronom betont den falschen Schlag), verschiebst du sie hiermit.' },
+    'offset-suggest': { t: 'Erkannten Wert nehmen', d: 'Übernimmt die Stelle des ersten Schlags, die die Analyse gefunden hat.' },
+    'intro': { t: 'Textbeginn', d: 'In welchem Takt des Beats dein Text einsetzt. Bei 4 Takten Intro also „5“.' },
+    'intro-step': { t: 'Textbeginn ändern', d: 'Verschiebt den Textbeginn um einen Takt.' },
+    'metro-vol': { t: 'Lautstärke Metronom', d: 'Wie laut der Klick ist.' },
+    // Tap-Aufnahme & Teleprompter
+    'tap-play': { t: 'Start / Pause', d: 'Startet den Beat einen Takt vor der aktuellen Zeile. Dann bei jeder Silbe auf die große Fläche tippen.' },
+    'tap-undo': { t: 'Zurück', d: 'Nimmt den letzten Tipp zurück.' },
+    'tap-skip': { t: 'Zeile überspringen', d: 'Lässt die aktuelle Zeile aus und macht mit der nächsten weiter.' },
+    'tap-close': { t: 'Fertig', d: 'Beendet die Tap-Aufnahme. Alles bisher Getippte bleibt gesetzt (Rückgängig im Flow möglich).' },
+    '#tapPad': { t: 'Tipp-Fläche', d: 'Tippe hier im Rhythmus bei jeder Silbe, die du rappst. Jeder Tipp setzt die nächste Silbe aufs nächste Kästchen.' },
+    'tap-off': { t: 'Tap-Ausgleich', d: 'Bluetooth-Kopfhörer hören verzögert. Landen deine Tipps immer zu spät, stell hier einen Ausgleich ein.' },
+    'prompt-close': { t: 'Schließen', d: 'Beendet den Teleprompter.' },
+    'prompt-size': { t: 'Schriftgröße', d: 'Macht den Text größer oder kleiner.' },
+    'prompt-jump': { t: 'Zeile', d: 'Antippen springt im Beat zu dieser Zeile.' },
+    // Mehr
+    '#rhymeQ': { t: 'Reimfinder', d: 'Gib ein Wort ein – die App sucht in all deinen eigenen Texten Wörter mit gleichem Reimklang. Antippen kopiert das Wort.' },
+    'copy-word': { t: 'Wort kopieren', d: 'Kopiert das Wort in die Zwischenablage.' },
+    'snap-now': { t: 'Version sichern', d: 'Speichert den aktuellen Stand als Version, zu der du später zurückkehren kannst.' },
+    'restore-version': { t: 'Version wiederherstellen', d: 'Holt diesen früheren Stand zurück. Der aktuelle Stand wird vorher selbst als Version gesichert.' },
+    'export-share': { t: 'Backup teilen', d: 'Schickt die Backup-Datei direkt an eine App, z. B. Dateien, Drive oder Mail.' },
+    'import': { t: 'Backup importieren', d: 'Lädt eine Backup-Datei. Du wählst danach: zusammenführen (neuere Fassung gewinnt) oder alles ersetzen.' },
+    '#expAudio': { t: 'Beats mit exportieren', d: 'Packt auch die Audiodateien ins Backup. Die Datei wird dadurch deutlich größer.' },
+    '#lexNew': { t: 'Wörterbuch-Eintrag', d: 'Schreib ein Wort mit Bindestrichen getrennt, z. B. „Mu-se-um“. Die App trennt es dann immer so.' },
+    'lex-add': { t: 'Hinzufügen', d: 'Speichert die Silbentrennung im persönlichen Wörterbuch.' },
+    'lex-del': { t: 'Eintrag löschen', d: 'Entfernt deine Korrektur – die App trennt das Wort wieder automatisch.' },
+    'theme': { t: 'Design', d: 'Dunkel, hell oder wie dein System eingestellt ist.' },
+    'intro-open': { t: 'Einführung', d: 'Zeigt die kurze Einführung vom ersten Start noch einmal.' },
+    'tips-reset': { t: 'Tipps wieder anzeigen', d: 'Blendet die „So funktioniert diese Seite“-Karten auf allen Seiten wieder ein.' },
+    'tip-close': { t: 'Verstanden', d: 'Blendet diesen Tipp aus. Unter Mehr kannst du alle Tipps wieder einblenden.' },
+    'sheet-close': { t: 'Schließen', d: 'Schließt dieses Fenster, ohne etwas zu ändern.' }
+  };
+  HELP['line-auto'] = HELP['line-auto-seq'];
+
+  function helpKeyOf(el) {
+    if (!el || !el.getAttribute) return null;
+    var k = el.getAttribute('data-help');
+    if (k) return k;
+    var act = el.getAttribute('data-act');
+    if (act) {
+      if (act === 'nav') return el.classList.contains('brand') ? 'brand' : 'nav-' + el.getAttribute('data-view');
+      var v = el.getAttribute('data-v');
+      if (v !== null && HELP[act + '-' + v]) return act + '-' + v;
+      return act;
+    }
+    if (el.id && HELP['#' + el.id]) return '#' + el.id;
+    return null;
+  }
+  function findHelp(target) {
+    for (var n = target; n && n.nodeType === 1 && n !== document.body; n = n.parentElement) {
+      var k = helpKeyOf(n);
+      if (k && HELP[k]) return { el: n, key: k };
+    }
+    return null;
+  }
+  function vib(ms) { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) {} }
+
+  var helpPop = null;
+  function showHelp(key, el) {
+    var hp = HELP[key];
+    if (!hp) return;
+    hideHelp();
+    var pop = document.createElement('div');
+    pop.className = 'helppop';
+    pop.setAttribute('role', 'tooltip');
+    pop.innerHTML = '<b>' + esc(hp.t) + '</b><p>' + esc(hp.d) + '</p>';
+    document.body.appendChild(pop);
+    var r = el.getBoundingClientRect(), pw = pop.offsetWidth, ph = pop.offsetHeight;
+    var vw = document.documentElement.clientWidth, vh = window.innerHeight;
+    var left = clamp(r.left + r.width / 2 - pw / 2, 10, Math.max(10, vw - pw - 10));
+    var below = (r.bottom + 12 + ph < vh - 10) || (r.top - 12 - ph < 10);
+    var top = clamp(below ? r.bottom + 12 : r.top - 12 - ph, 10, Math.max(10, vh - ph - 10));
+    pop.style.left = left + 'px';
+    pop.style.top = top + 'px';
+    pop.style.setProperty('--ax', clamp(r.left + r.width / 2 - left, 16, pw - 16) + 'px');
+    pop.classList.add(below ? 'below' : 'above');
+    el.classList.add('help-target');
+    helpPop = { el: pop, target: el, at: Date.now() };
+    vib(10);
+  }
+  function hideHelp() {
+    if (!helpPop) return;
+    helpPop.el.remove();
+    helpPop.target.classList.remove('help-target');
+    helpPop = null;
+  }
+  window.addEventListener('scroll', function () { if (helpPop && Date.now() - helpPop.at > 400) hideHelp(); }, { passive: true });
+
+  function setHelpMode(on) {
+    S.helpMode = on;
+    document.body.classList.toggle('help-mode', on);
+    $('#helpBtn').classList.toggle('on', on);
+    $('#helpBanner').classList.toggle('hidden', !on);
+    hideHelp();
+  }
+
+  // Desktop: Erklärung zusätzlich als Tooltip beim Drüberfahren; im Erklär-Modus werden erklärbare Elemente markiert
+  var finePointer = window.matchMedia && window.matchMedia('(pointer: fine)').matches;
+  var helpScan = 0;
+  function scanHelp() {
+    helpScan = 0;
+    $$('[data-help], [data-act], [id]').forEach(function (el) {
+      if (el.dataset.helpDone) return;
+      var k = helpKeyOf(el);
+      if (k && HELP[k]) {
+        el.classList.add('has-help');
+        if (finePointer && !el.title) el.title = HELP[k].t + ': ' + HELP[k].d;
+      }
+      el.dataset.helpDone = '1';
+    });
+  }
+  new MutationObserver(function () { if (!helpScan) helpScan = requestAnimationFrame(scanHelp); })
+    .observe(document.body, { childList: true, subtree: true });
+
+  // ================================================================ Gesten: halten = erklären, halten & ziehen = Silbe verschieben
+  var G = null, suppressUntil = 0;
+  function suppressNextClick() { suppressUntil = Date.now() + 450; }
+
+  function dragSource(t) {
+    if (S.view !== 'flow' || !S.cur || !isEdit() || S.tool !== 'place' || S.helpMode) return null;
+    var chip = t.closest('#v-flow .chip[data-s]');
+    var cell = chip ? null : t.closest('#v-flow .cell.has');
+    var el = chip || cell;
+    if (!el) return null;
+    var card = el.closest('.lcard[data-l]');
+    if (!card) return null;
+    var line = Number(card.dataset.l), k;
+    if (chip) k = Number(chip.dataset.s);
+    else {
+      var c = Number(cell.dataset.c), ln = S.cur.lines[line], sub = S.cur.subdivision, cells = sub * getAn().tl.bars[line];
+      var inCell = [];
+      ln.syl.forEach(function (m, j) { if (m.pos !== null && m.pos !== undefined && Math.min(C.tickToCell(m.pos, sub), cells - 1) === c) inCell.push(j); });
+      if (!inCell.length) return null;
+      k = (S.sel && S.sel.line === line && inCell.indexOf(S.sel.syl) >= 0) ? S.sel.syl : inCell[0];
+    }
+    var a = getAn().analyses[line];
+    if (!a.syllables[k]) return null;
+    return { el: el, card: card, line: line, syl: k, label: a.syllables[k].core };
+  }
+
   document.addEventListener('pointerdown', function (e) {
-    if (e.pointerType !== 'mouse' || S.view !== 'flow' || S.tool !== 'place') return;
-    var cell = e.target.closest('#v-flow .cell.has');
-    if (!cell) return;
-    var card = cell.closest('[data-l]');
-    drag = { line: Number(card.dataset.l), from: Number(cell.dataset.c), moved: false, target: null };
-  });
+    suppressUntil = 0;   // neue Berührung: eine evtl. noch ausstehende Klick-Sperre gilt nicht mehr
+    if (helpPop) {
+      var inMode = S.helpMode;
+      hideHelp();
+      if (!inMode) { suppressNextClick(); return; }
+    }
+    if (e.button > 0) return;
+    if (G) endGesture();
+    var t = e.target;
+    if (!t.closest || t.closest('input, textarea, select, #intro')) return;
+    var src = dragSource(t);
+    var hp = S.helpMode ? null : findHelp(t);
+    if (!src && !hp) return;
+    G = { id: e.pointerId, mouse: e.pointerType === 'mouse', x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY,
+      phase: 'pending', src: src, help: hp, target: null, zone: false };
+    if (src && !G.mouse) G.liftT = setTimeout(liftDrag, 170);
+    if (hp) {
+      G.helpT = setTimeout(function () {
+        if (!G || G.phase === 'dragging') return;
+        var h = G.help;
+        endGesture();
+        showHelp(h.key, h.el);
+        suppressNextClick();
+      }, src ? 650 : 550);
+    }
+  }, true);
+
   document.addEventListener('pointermove', function (e) {
-    if (!drag) return;
-    var over = document.elementFromPoint(e.clientX, e.clientY);
-    var cell = over && over.closest('#v-flow .lcard[data-l="' + drag.line + '"] .cell');
-    $$('#v-flow .cell.target').forEach(function (c) { c.classList.remove('target'); });
-    if (cell && Number(cell.dataset.c) !== drag.from) { drag.moved = true; drag.target = Number(cell.dataset.c); cell.classList.add('target'); }
+    if (!G || e.pointerId !== G.id) return;
+    G.x = e.clientX; G.y = e.clientY;
+    var d = Math.hypot(G.x - G.x0, G.y - G.y0);
+    if (G.phase === 'pending') {
+      if (G.mouse && G.src && d > 4) startDrag();
+      else if (d > 9) endGesture();
+    } else if (G.phase === 'lifted') {
+      if (d > 6) startDrag();
+    } else if (G.phase === 'dragging') {
+      moveDrag();
+    }
+  }, true);
+  document.addEventListener('pointerup', function (e) {
+    if (!G || e.pointerId !== G.id) return;
+    if (G.phase === 'dragging') { dropDrag(); suppressNextClick(); }
+    endGesture();
+  }, true);
+  document.addEventListener('pointercancel', function (e) {
+    if (G && e.pointerId === G.id) endGesture();
+  }, true);
+  // Während eine Silbe angehoben ist, darf die Seite nicht scrollen (sonst bricht der Browser den Zug ab)
+  document.addEventListener('touchmove', function (e) {
+    if (G && (G.phase === 'lifted' || G.phase === 'dragging') && e.cancelable) e.preventDefault();
+  }, { passive: false });
+  document.addEventListener('contextmenu', function (e) {
+    if (!(e.target.closest && e.target.closest('input, textarea'))) e.preventDefault();
   });
-  document.addEventListener('pointerup', function () {
-    if (!drag) return;
-    var d = drag; drag = null;
-    $$('#v-flow .cell.target').forEach(function (c) { c.classList.remove('target'); });
-    if (!d.moved || d.target === null) return;
-    var ln = S.cur.lines[d.line], sub = S.cur.subdivision;
-    var k = ln.syl.findIndex(function (m) { return m.pos !== null && m.pos !== undefined && C.tickToCell(m.pos, sub) === d.from; });
-    if (k < 0) return;
-    pushUndo();
-    placeSyl(d.line, k, C.cellToTick(d.target, sub));
-    S.sel = null;
-    touch(S.cur, { noRev: true });
-    refreshLine(d.line);
-    suppressClick = true;
-    setTimeout(function () { suppressClick = false; }, 50);
-  });
-  var suppressClick = false;
-  document.addEventListener('click', function (e) { if (suppressClick) { e.stopPropagation(); e.preventDefault(); } }, true);
+
+  function liftDrag() {
+    if (!G || G.phase !== 'pending') return;
+    G.phase = 'lifted';
+    G.src.el.classList.add('lifting');
+    vib(8);
+  }
+  function startDrag() {
+    clearTimeout(G.liftT); clearTimeout(G.helpT);
+    G.phase = 'dragging';
+    var src = G.src;
+    src.el.classList.remove('lifting');
+    src.el.classList.add('drag-src');
+    var gh = document.createElement('div');
+    gh.className = 'dragghost' + (G.mouse ? ' mouse' : '');
+    gh.innerHTML = '<b>' + esc(src.label) + '</b><span class="gpos"></span>';
+    document.body.appendChild(gh);
+    G.ghost = gh;
+    src.card.classList.add('drop-active');
+    document.body.classList.add('dragging');
+    $('#dropzone').classList.remove('hidden');
+    vib(6);
+    moveDrag();
+    G.raf = requestAnimationFrame(autoScroll);
+  }
+  /** Zielpunkt: bei Touch etwas über dem Finger, damit der Finger das Kästchen nicht verdeckt. */
+  function dragPoint() { return { x: G.x, y: G.y - (G.mouse ? 0 : 44) }; }
+
+  /** Nächstgelegenes Kästchen der Zeile – verzeiht knapp danebenliegende Finger. */
+  function nearestCell(p) {
+    var grid = G.src.card.querySelector('.grid');
+    if (!grid) return null;
+    var r = grid.getBoundingClientRect();
+    if (p.y < r.top - 30 || p.y > r.bottom + 30 || p.x < r.left - 24 || p.x > r.right + 24) return null;
+    var rows = grid.querySelectorAll('.grow-row'), best = null, bestD = Infinity;
+    for (var i = 0; i < rows.length; i++) {
+      var rr = rows[i].getBoundingClientRect(), dy = Math.abs((rr.top + rr.bottom) / 2 - p.y);
+      if (dy < bestD) { bestD = dy; best = rows[i]; }
+    }
+    var cells = best.children, pick = null, bestX = Infinity;
+    for (var j = 0; j < cells.length; j++) {
+      var cr = cells[j].getBoundingClientRect(), dx = Math.abs((cr.left + cr.right) / 2 - p.x);
+      if (dx < bestX) { bestX = dx; pick = cells[j]; }
+    }
+    return pick ? Number(pick.dataset.c) : null;
+  }
+  function moveDrag() {
+    var p = dragPoint(), gh = G.ghost;
+    var gx = G.mouse ? p.x + 14 : p.x - gh.offsetWidth / 2;
+    var gy = G.mouse ? p.y + 14 : p.y - gh.offsetHeight - 10;
+    gh.style.transform = 'translate(' + Math.round(gx) + 'px,' + Math.round(gy) + 'px)';
+    var under = document.elementFromPoint(G.x, G.y);
+    var zone = !!(under && under.closest && under.closest('#dropzone'));
+    var tgt = zone ? null : nearestCell(p);
+    if (tgt === G.target && zone === G.zone) return;
+    if (G.targetEl) G.targetEl.classList.remove('target');
+    G.target = tgt; G.zone = zone; G.targetEl = null;
+    if (tgt !== null) {
+      G.targetEl = G.src.card.querySelector('.cell[data-c="' + tgt + '"]');
+      if (G.targetEl) G.targetEl.classList.add('target');
+      vib(3);
+    }
+    $('#dropzone').classList.toggle('over', zone);
+    gh.querySelector('.gpos').textContent = tgt !== null ? ' → ' + posLabel(C.cellToTick(tgt, S.cur.subdivision), S.cur.subdivision) : (zone ? ' → raus' : '');
+    gh.classList.toggle('nodrop', tgt === null && !zone);
+  }
+  function autoScroll() {
+    if (!G || G.phase !== 'dragging') return;
+    var tools = $('#v-flow .ftools');
+    var top = tools ? tools.getBoundingClientRect().bottom : 60;
+    var dzTop = $('#dropzone').getBoundingClientRect().top;
+    var edge = 60, v = 0;
+    if (G.y < top + edge) v = -(top + edge - G.y) / 5;
+    else if (G.y > dzTop - edge && G.y < dzTop) v = (G.y - (dzTop - edge)) / 5;
+    if (v) { window.scrollBy(0, Math.round(clamp(v, -16, 16))); moveDrag(); }
+    G.raf = requestAnimationFrame(autoScroll);
+  }
+  function dropDrag() {
+    var src = G.src;
+    if (G.zone) {
+      pushUndo();
+      S.cur.lines[src.line].syl[src.syl].pos = null;
+      touch(S.cur, { noRev: true });
+      refreshLine(src.line);
+      toast('„' + src.label + '“ aus dem Raster genommen', { label: 'Rückgängig', fn: doUndo });
+    } else if (G.target !== null) {
+      pushUndo();
+      placeSyl(src.line, src.syl, C.cellToTick(G.target, S.cur.subdivision));
+      touch(S.cur, { noRev: true });
+      refreshLine(src.line);
+      vib(8);
+    }
+  }
+  function endGesture() {
+    if (!G) return;
+    clearTimeout(G.liftT); clearTimeout(G.helpT);
+    if (G.raf) cancelAnimationFrame(G.raf);
+    if (G.src) { G.src.el.classList.remove('lifting', 'drag-src'); G.src.card.classList.remove('drop-active'); }
+    if (G.targetEl) G.targetEl.classList.remove('target');
+    if (G.ghost) G.ghost.remove();
+    document.body.classList.remove('dragging');
+    var dz = $('#dropzone');
+    dz.classList.add('hidden'); dz.classList.remove('over');
+    G = null;
+  }
+
+  // Klicks abfangen: nach Halten/Ziehen nichts auslösen; im Erklär-Modus erklären statt auslösen
+  document.addEventListener('click', function (e) {
+    if (Date.now() < suppressUntil) { suppressUntil = 0; e.stopPropagation(); e.preventDefault(); return; }
+    if (!S.helpMode) return;
+    var t = e.target;
+    if (t.closest && t.closest('#helpBtn, #helpBanner, #intro')) return;
+    e.stopPropagation(); e.preventDefault();
+    var f = findHelp(t);
+    if (f) showHelp(f.key, f.el);
+    else toast('Dafür gibt es keine eigene Erklärung – probier ein Element daneben.');
+  }, true);
+
+  // ================================================================ Einführung & Seiten-Tipps
+  var INTRO = [
+    { i: '🎤', t: 'Willkommen im Songtext-Studio', d: 'Hier schreibst du deine Texte und siehst sofort Silben, Reime und deinen Flow im Takt. Alles bleibt auf deinem Gerät – kein Konto, keine Cloud.' },
+    { i: '✎', t: '1 · Text', d: 'Kopiere oder schreib deinen Text im Bereich „Text“. Jede Zeile ist ein Takt, die Zahl daneben zählt die Silben. [Hook] als eigene Zeile wird eine Überschrift, „/“ zwischen zwei Wörtern eine Atempause.' },
+    { i: '▦', t: '2 · Flow', d: 'Im „Flow“ liegt unter jeder Zeile ein Raster: ein Takt mit 4 Schlägen, jeder in Kästchen unterteilt (1 e + a 2 e + a …). Unter „Bearbeiten“ hältst du eine Silbe kurz gedrückt und ziehst sie auf das Kästchen, wo du sie rappst.' },
+    { i: '🎨', t: '3 · Farben', d: 'Gleiche Farbe = gleicher Reimklang, auch über mehrere Silben. „Reim A, B …“ zeigt das Reimschema. Unter „Anzeige“ schaltest du jede Farbe und jedes Zeichen einzeln ein oder aus.' },
+    { i: '♫', t: '4 · Beat', d: 'Lade deinen Beat (MP3 oder WAV) im Bereich „Beat“. Das Tempo wird erkannt; du tippst einmal „Takt 1 = jetzt“. Beim Abspielen leuchten dann im Flow die aktuelle Zeile und das aktuelle Kästchen.' },
+    { i: '💡', t: 'Nicht sicher, was ein Knopf macht?', d: 'Halte ihn einfach gedrückt – dann erscheint eine Erklärung. Oder tippe oben rechts auf „?“: Dann erklärt jeder Tipp das Element, statt es auszulösen.' }
+  ];
+  var introStep = 0;
+  function openIntro(step) {
+    introStep = step || 0;
+    var it = INTRO[introStep], last = introStep === INTRO.length - 1;
+    var el = $('#intro');
+    el.innerHTML = '<div class="intro-card" role="dialog" aria-modal="true" aria-label="Einführung">' +
+      '<div class="intro-icon">' + it.i + '</div><h2>' + esc(it.t) + '</h2><p>' + esc(it.d) + '</p>' +
+      '<div class="intro-dots">' + INTRO.map(function (_, i) { return '<span class="' + (i === introStep ? 'on' : '') + '"></span>'; }).join('') + '</div>' +
+      '<div class="row nowrap" style="margin-top:16px">' +
+      (introStep > 0 ? '<button class="btn" data-act="intro-prev">Zurück</button>' : '<button class="btn ghost" data-act="intro-skip">Überspringen</button>') +
+      '<span class="grow"></span><button class="btn pri" data-act="' + (last ? 'intro-skip' : 'intro-next') + '">' + (last ? 'Los geht’s' : 'Weiter') + '</button></div></div>';
+    el.classList.remove('hidden');
+  }
+  function closeIntro() {
+    $('#intro').classList.add('hidden');
+    $('#intro').innerHTML = '';
+    if (!S.settings.introDone) { S.settings.introDone = true; saveSettings(); }
+  }
+
+  var TIPS = {
+    library: { t: 'Deine Songs', items: ['Tippe auf einen Song, um ihn zu öffnen. Mit „＋ Neu“ legst du einen an.', 'Über ⋯ an einem Song: duplizieren, als Text exportieren, löschen.', 'Die Songs liegen nur auf diesem Gerät – sichere ab und zu ein Backup (Mehr → Backup).'] },
+    text: { t: 'So funktioniert „Text“', items: ['Schreib oder kopiere deinen Text hier rein. Jede Zeile = ein Takt.', 'Die Zahl links zählt die Silben der Zeile.', '[Hook] / [Part 1] als eigene Zeile = Überschrift · „/“ zwischen Wörtern = Atempause · „-“ allein = Pausentakt.', 'Fertig? Unten auf „Flow“ wechseln.'] },
+    'flow-view': { t: 'So liest du den Flow', items: ['Gleiche Farbe = gleicher Reimklang. „Reim A/B“ zeigt, welche Zeilenenden sich reimen.', 'Unter jeder Zeile liegt das Raster: 4 Schläge (1 2 3 4), dazwischen „e + a“. Die Silben in den Kästchen sind dein Flow.', 'Was angezeigt wird, stellst du unter „Anzeige“ ein.', 'Zum Ändern oben auf „Bearbeiten“ tippen.'] },
+    'flow-edit': { t: 'So setzt du Silben in den Takt', items: ['Silbe kurz gedrückt halten, bis sie sich anhebt – dann auf das Kästchen ziehen, auf dem du sie rappst. Loslassen = fertig.', 'Schneller für den Anfang: ⋯ an der Zeile → „Nacheinander setzen“, danach einzelne Silben zurechtziehen.', 'Gestrichelte Silben stehen noch nicht im Raster. Unten „Hierhin = raus“ nimmt eine Silbe wieder heraus.', 'Weitere Werkzeuge: Akzent (betonte Silben), Marker (eigene Farben), Atem (Atempausen).'] },
+    beat: { t: 'So bringst du den Beat ins Raster', items: ['Lade deinen Beat – das Tempo wird automatisch erkannt.', 'Spiel ihn ab und tippe beim ersten starken Schlag auf „Takt 1 = jetzt“.', 'Schalte den Metronom-Klick ein: passt er zum Beat, stimmt alles. Sonst „10 ms früher/später“ oder „1 Schlag früher/später“.', 'Im Flow siehst du dann beim Abspielen, wo du gerade bist.'] }
+  };
+  function pageTip(key) {
+    if (!S.settings.tipsSeen || S.settings.tipsSeen[key] || !TIPS[key]) return '';
+    var tp = TIPS[key];
+    return '<div class="tipcard"><b>💡 ' + esc(tp.t) + '</b><ol>' + tp.items.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ol>' +
+      '<div class="row" style="justify-content:flex-end"><button class="btn sm" data-act="tip-close" data-v="' + key + '">Verstanden</button></div></div>';
+  }
 
   document.addEventListener('input', function (ev) {
     var t = ev.target;
@@ -2132,6 +2656,9 @@
   document.addEventListener('keydown', function (e) {
     var typing = /^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || '');
     if (e.key === 'Escape') {
+      if (helpPop) { hideHelp(); return; }
+      if (!$('#intro').classList.contains('hidden')) { closeIntro(); return; }
+      if (S.helpMode) { setHelpMode(false); return; }
       if (!$('#sheet').classList.contains('hidden')) closeSheet();
       else if (TR) { tPause(); closeTapper(); }
       else if (!$('#prompter').classList.contains('hidden')) closePrompter();
@@ -2202,6 +2729,7 @@
         st.layers = Object.assign(deep(DEFAULT_SETTINGS.layers), saved.layers || {});
         if (!Array.isArray(st.layers.markers) || st.layers.markers.length !== 6) st.layers.markers = [true, true, true, true, true, true];
         st.lexicon = saved.lexicon || {};
+        st.tipsSeen = saved.tipsSeen || {};
         S.settings = st;
       }
       applyTheme();
@@ -2214,6 +2742,7 @@
       var last = S.settings.lastSong && S.songs.find(function (s) { return s.id === S.settings.lastSong && !s.trashed; });
       if (last) { S.cur = last; normalizeSong(last); loadBeatForSong(last); }
       go('library');
+      if (!S.settings.introDone) openIntro(0);
       if (Store.fallback) toast('Hinweis: eingeschränkter Speicher – Beats können nicht gespeichert werden.');
     }).catch(function (e) {
       document.body.insertAdjacentHTML('afterbegin', '<div class="banner">Fehler beim Start: ' + esc(e && e.message || e) + '</div>');

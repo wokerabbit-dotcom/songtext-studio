@@ -13,13 +13,24 @@ lassen. Optimiert fürs Handy, läuft offline. **Deine Texte und Beats verlassen
 
 Danach startet sie wie eine App und funktioniert auch ohne Internet.
 
+## Bedienung in 30 Sekunden
+
+- **Nicht sicher, was ein Knopf macht?** Gedrückt halten – dann erscheint eine Erklärung. Oder oben rechts
+  auf **?** tippen (Erklär-Modus): Dann erklärt jeder Tipp das Element, statt es auszulösen.
+- Beim ersten Start führt eine kurze **Einführung** durch die App; jede Seite zeigt beim ersten Besuch eine
+  Karte „So funktioniert diese Seite“. Beides lässt sich unter **Mehr → Hilfe** wieder aufrufen.
+- **Flow** hat zwei Modi: **Ansehen** (nur lesen, Farben, Raster) und **Bearbeiten** (Werkzeuge).
+- **Silben in den Takt setzen:** im Modus Bearbeiten → Setzen eine Silbe kurz gedrückt halten, bis sie sich
+  anhebt, dann auf das Kästchen ziehen. Unten „Hierhin ziehen = aus dem Raster nehmen“. Alternativ: leeres
+  Kästchen antippen = nächste freie Silbe kommt dorthin.
+
 ## Funktionen
 
 | Bereich | Was geht |
 |---|---|
 | **Bibliothek** | Suche über Titel, Text und Tags, Status (Idee/Entwurf/Fertig), Tag-Filter, Sortierung, Duplizieren, Papierkorb mit Wiederherstellen |
 | **Text** | Reinkopieren oder schreiben, Silbenzahl live neben jeder Zeile, Abschnitte mit `[Hook]`, `[Part 1]` …, `-` als Pausentakt, Notizzettel pro Song |
-| **Flow** | Jede Zeile = ein Takt (pro Zeile auf 1–4 Takte änderbar). Raster in **8tel, 16tel, 32tel** oder Triolen (8T/16T). Leeres Feld antippen setzt die nächste Silbe; Silbe antippen und Feld antippen verschiebt sie. Dazu automatisch setzen, über den Takt strecken, Rückgängig |
+| **Flow** | Jede Zeile = ein Takt (pro Zeile auf 1–4 Takte änderbar). Raster in **8tel, 16tel, 32tel** oder 8tel-/16tel-Triolen. Silben per **Drag-and-Drop** (halten & ziehen) ins Raster, alternativ antippen. Dazu automatisch setzen, über den Takt strecken, Rückgängig, Legende der Farben |
 | **Ebenen** (einzeln schaltbar) | Silbenzahl · Raster · Zählzeiten · **Reime** (automatisch, auch mehrsilbig, plus Reimschema A/B/C) · **Vokalklänge** (automatisch) · **Betonungen** (manuell, mit Vorschlag) · **Atempausen** · **6 freie Markerfarben** (jede einzeln ein-/ausblendbar) |
 | **Atempausen** | Im Text `/` zwischen zwei Wörter schreiben (`… Nacht / und ich …`) oder im Flow Werkzeug „Atem“ → Silbe antippen. Im Raster steht ’ im freien Feld nach der Silbe; folgt die nächste Silbe direkt, wird das Feld rot markiert (keine Zeit zum Atmen). `24/7` bleibt eine Zahl. Statistik zeigt die längste Phrase ohne Atem |
 | **Beat** | MP3/WAV (auch m4a/ogg/flac) laden, Wellenform, BPM-Erkennung, Tap-Tempo, „Takt 1 = jetzt“, Feinjustierung in ms, Intro-Takte, Wiedergabetempo 50–125 % ohne Tonhöhenänderung, Metronom (auch ohne Beat), Zeilen-Loop. Im Flow läuft die aktuelle Zeile und das aktuelle Feld live mit |

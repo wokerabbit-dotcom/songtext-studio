@@ -23,8 +23,10 @@
     <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3" fill="currentColor"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4M8 22h8" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></svg>
   </button>
   <div class="ttl" id="topTitle">Songtext-Studio</div>
-  <span id="saveState" class="save" title="Speicherstatus"></span>
+  <span id="saveState" class="save"></span>
+  <button id="helpBtn" class="helpbtn" data-act="help-mode" aria-label="Erklär-Modus">?</button>
 </header>
+<div id="helpBanner" class="helpbanner hidden" role="status"><span>Erklär-Modus: Tippe auf ein Element, um zu sehen, was es macht.</span><button class="btn sm" data-act="help-mode-off">Beenden</button></div>
 
 <main id="main">
   <section id="v-library" class="view" data-view="library"></section>
@@ -51,6 +53,8 @@
 </div>
 <div id="prompter" class="prompter hidden"></div>
 <div id="tapper" class="tapper hidden"></div>
+<div id="dropzone" class="dropzone hidden">⌫ Hierhin ziehen = aus dem Raster nehmen</div>
+<div id="intro" class="intro hidden"></div>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
 <input type="file" id="fileAudio" accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg,.flac" hidden>
