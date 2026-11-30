@@ -1,7 +1,7 @@
 /* Songtext-Studio – Service Worker: macht die App offline-fähig.
  * Seiten: erst Netz (damit Updates ankommen), sonst Cache. Übrige Dateien: erst Cache.
  * Deine Songs liegen nicht hier, sondern in IndexedDB – der Cache enthält nur die App. */
-var CACHE = 'songtext-studio-4179118e15';
+var CACHE = 'songtext-studio-5a11d68a94';
 var ASSETS = ['./', './index.html', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 
 self.addEventListener('install', function (e) {

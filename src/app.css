@@ -435,3 +435,10 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
   touch-action: manipulation; user-select: none; -webkit-user-select: none; }
 .syncpad span { font-size: 15px; font-weight: 700; }
 .syncpad.hit { background: color-mix(in srgb, var(--acc) 45%, var(--bg2)); }
+
+/* Anzeige abstimmen: Blink-Kreis */
+.blinkwrap { display: flex; justify-content: center; margin: 12px 0 4px; }
+.blink { width: 120px; height: 120px; border-radius: 50%; display: grid; place-items: center; background: var(--bg3);
+  border: 3px solid var(--line2); font: 800 40px var(--mono); color: var(--fg3); }
+.blink.on { background: var(--now); border-color: var(--now); color: #111; }
+.blink.on.one { background: var(--acc); border-color: var(--acc); color: #fff; }

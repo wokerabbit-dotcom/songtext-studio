@@ -452,6 +452,13 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
 .syncpad span { font-size: 15px; font-weight: 700; }
 .syncpad.hit { background: color-mix(in srgb, var(--acc) 45%, var(--bg2)); }
 
+/* Anzeige abstimmen: Blink-Kreis */
+.blinkwrap { display: flex; justify-content: center; margin: 12px 0 4px; }
+.blink { width: 120px; height: 120px; border-radius: 50%; display: grid; place-items: center; background: var(--bg3);
+  border: 3px solid var(--line2); font: 800 40px var(--mono); color: var(--fg3); }
+.blink.on { background: var(--now); border-color: var(--now); color: #111; }
+.blink.on.one { background: var(--acc); border-color: var(--acc); color: #fff; }
+
 </style>
 </head>
 <body>
@@ -1623,7 +1630,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
     lexicon: {}, lastExport: 0, shiftFollowing: true, wholeWord: false,
     metronome: false, metroVol: 0.6, preroll: true, follow: true, tapOffsetMs: 0,
     prompterSize: 34, sort: 'updated', demoDone: false, lastSong: null, introDone: false, tipsSeen: {},
-    flowClick: false, flowVol: 0.7, flowAccent: true, playFromCue: true, beatVol: 1, clickAdjMs: 0, autoLatency: true, visAdjMs: 0
+    flowClick: false, flowVol: 0.7, flowAccent: true, playFromCue: true, beatVol: 1, clickAdjMs: 0, autoLatency: true, visAdjMs: 0, syncV2: true
   };
   var S = {
     songs: [], settings: deep(DEFAULT_SETTINGS), cur: null, view: 'library',
@@ -2539,68 +2546,61 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
   function syncSectionHtml() {
     var v = S.settings.visAdjMs || 0, auto = Math.round(outLatAuto() * 1000);
     return '<label class="f" style="margin-top:12px" data-help="vis-sync">Leuchtet die Anzeige früher oder später als der Klick?</label>' +
-      '<div class="row"><button class="btn sm pri" data-act="sync-test">🎯 Mittipp-Test</button>' +
-      '<button class="btn sm" data-act="vis-adj" data-v="-10">Anzeige früher</button><b class="adjval">' + (v > 0 ? '+' : '') + v + ' ms</b>' +
-      '<button class="btn sm" data-act="vis-adj" data-v="10">Anzeige später</button></div>' +
+      '<div class="row"><button class="btn sm pri" data-act="sync-test">🎯 Anzeige abstimmen</button>' +
+      '<b class="adjval">' + (v > 0 ? '+' : '') + v + ' ms</b>' +
+      (v ? '<button class="btn sm" data-act="vis-reset">Zurücksetzen</button>' : '') + '</div>' +
       '<p class="muted small">Die Anzeige wartet automatisch die Ton-Verzögerung deines Geräts ab' + (auto ? ' (gemeldet: ' + auto + ' ms)' : '') +
-      '. Mit Bluetooth-Kopfhörern stimmt diese Meldung oft nicht – dann einmal den Mittipp-Test machen. Der Wert wird für dieses Gerät gespeichert.</p>';
+      '. Passt es trotzdem nicht (z. B. mit Bluetooth-Kopfhörern), einmal „Anzeige abstimmen“: Ein Kreis blinkt auf jedem Schlag, du stellst ihn so ein, dass Blinken und Klick gleichzeitig kommen. Wird für dieses Gerät gespeichert.</p>';
   }
-  // ---------------------------------------------------------------- Mittipp-Test: echte Ton-Verzögerung messen
+  // ---------------------------------------------------------------- Anzeige abstimmen: Blinken und Klick zur Deckung bringen
+  /* Statt zu tippen (dabei käme die eigene Reaktionszeit dazu) vergleicht man nur, ob ein Blinken und ein
+     Klick gleichzeitig wahrgenommen werden – das ist ohne Reaktionszeit und daher genauer. */
   var ST = null;
   function openSyncTest() {
     if (!S.cur) return;
     var c = actx();
     if (!c) return;
-    ST = { diffs: [], prevMetro: S.settings.metronome };
+    ST = { prevMetro: S.settings.metronome, prevVis: S.settings.visAdjMs || 0 };
     S.settings.metronome = true;
     if (!T.playing) tPlay(Math.max(0, songOffset()));
     $('#toast').classList.remove('on');
     openSheet(syncTestHtml(), 'sync');
-    var pad = $('#syncPad');
-    if (pad) pad.addEventListener('pointerdown', function (e) { e.preventDefault(); syncTap(e); });
   }
   function syncTestHtml() {
-    return '<h3>🎯 Mittipp-Test</h3><p class="muted">Tippe 8-mal genau dann auf die Fläche, wenn du einen Klick <b>hörst</b> – nicht, wenn du ihn erwartest. Die App misst daraus, wie stark dein Gerät (oder Bluetooth) den Ton verzögert, und richtet Anzeige und Tippen danach aus.</p>' +
-      '<button class="pad syncpad" id="syncPad">TIPP<br><span id="syncCount">0 / 8</span></button>' +
-      '<div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn" data-act="sync-cancel">Abbrechen</button></div>';
+    var v = S.settings.visAdjMs || 0;
+    return '<h3>🎯 Anzeige auf den Klick abstimmen</h3>' +
+      '<p class="muted">Der Kreis blinkt auf jedem Schlag, der Klick läuft dazu. Stell das Blinken so ein, dass es <b>genau gleichzeitig</b> mit dem Klick kommt. Kopfhörer so verwenden wie beim Rappen.</p>' +
+      '<div class="blinkwrap"><div class="blink" id="blink"><span id="blinkN">1</span></div></div>' +
+      '<div class="row nowrap" style="justify-content:center;margin-top:10px">' +
+      '<button class="btn icon" data-act="vis-adj" data-v="-20" aria-label="Deutlich früher">◀◀</button><button class="btn icon" data-act="vis-adj" data-v="-5" aria-label="Etwas früher">◀</button>' +
+      '<b class="adjval" id="syncVal">' + (v > 0 ? '+' : '') + v + ' ms</b>' +
+      '<button class="btn icon" data-act="vis-adj" data-v="5" aria-label="Etwas später">▶</button><button class="btn icon" data-act="vis-adj" data-v="20" aria-label="Deutlich später">▶▶</button></div>' +
+      '<p class="muted small" style="text-align:center">◀ Blinken früher · Blinken später ▶<br>Blinkt es vor dem Klick → später. Blinkt es nach dem Klick → früher.</p>' +
+      '<div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn" data-act="sync-cancel">Abbrechen</button><button class="btn pri" data-act="sync-done">Passt so</button></div>';
   }
-  function syncTap(e) {
-    if (!ST || !T.ctx || !T.playing) return;
-    var c = T.ctx, now = c.currentTime, mapped = false;
-    if (c.getOutputTimestamp && e && e.timeStamp) {
-      // Tippzeit in die Audio-Uhr umrechnen – und zwar in die gerade HÖRBARE Zeit (contextTime der Ausgabe).
-      // Die vom Browser gemeldete Verzögerung steckt darin schon; gemessen wird nur, was darüber hinausgeht.
-      var ts = c.getOutputTimestamp();
-      if (ts && ts.performanceTime) { now = ts.contextTime + (e.timeStamp - ts.performanceTime) / 1000; mapped = true; }
-    }
-    ST.mapped = mapped;
-    // zuletzt geplanter Klick vor dem Tippen (bis 80 ms zu früh getippt wird toleriert)
-    var w = null;
-    T.clickLog.forEach(function (x) { if (x.k === 'm' && x.w <= now + 0.08 && (w === null || x.w > w)) w = x.w; });
-    if (w === null) return;
-    var d = now - w;
-    if (d > songBarSec() / 4 * 0.95) return;
-    ST.diffs.push(d);
-    var pad = $('#syncPad'); if (pad) { pad.classList.add('hit'); setTimeout(function () { pad.classList.remove('hit'); }, 90); }
-    var cnt = $('#syncCount'); if (cnt) cnt.textContent = ST.diffs.length + ' / 8';
-    vib(5);
-    if (ST.diffs.length >= 8) finishSyncTest();
+  var blinkState = '';
+  function updateBlink() {
+    var el = $('#blink');
+    if (!el || !S.cur) return;
+    var beat = songBarSec() / 4, x = (visPos() - songOffset()) / beat, n = Math.floor(x), ph = x - n;
+    var on = ph >= 0 && ph < 0.22, one = ((n % 4) + 4) % 4 === 0;
+    var key = (on ? 'on' : 'off') + (one ? '1' : '') + n;
+    if (key === blinkState) return;
+    blinkState = key;
+    el.classList.toggle('on', on);
+    el.classList.toggle('one', on && one);
+    var lab = $('#blinkN'); if (lab) lab.textContent = String(((n % 4) + 4) % 4 + 1);
   }
   function finishSyncTest() {
-    var d = ST.diffs.slice().sort(function (a, b) { return a - b; });
-    var med = (d[3] + d[4]) / 2;
-    // gesamte Verzögerung = gemeldeter Anteil + Korrektur
-    var adj = Math.round((ST.mapped ? med : med - lagAutoPart()) * 1000);
-    var total = Math.round(lagAutoPart() * 1000) + adj;
-    S.settings.visAdjMs = clamp(adj, -300, 900);
-    S.settings.metronome = ST.prevMetro;
+    if (ST) S.settings.metronome = ST.prevMetro;
     ST = null;
     saveSettings();
     closeSheet();
-    toast('Gemessen: ' + total + ' ms Ton-Verzögerung – Anzeige ist jetzt darauf abgestimmt');
+    toast('Anzeige abgestimmt: ' + ((S.settings.visAdjMs || 0) > 0 ? '+' : '') + (S.settings.visAdjMs || 0) + ' ms');
     if (S.view === 'beat') renderBeat();
     updatePlayhead(true);
   }
+
   function clickAdjHtml() {
     var v = S.settings.clickAdjMs || 0;
     var auto = T.ctx ? Math.round((T.ctx.outputLatency || T.ctx.baseLatency || 0) * 1000) : 0;
@@ -3165,6 +3165,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
     if (!$('#prompter').classList.contains('hidden')) updatePrompter();
     if (!$('#tapper').classList.contains('hidden')) updateTapperClock();
     if (CL) drawCalib();
+    if (sheetKind === 'sync') updateBlink();
     updateMiniPos();
     if (T.playing) rafId = requestAnimationFrame(frame);
   }
@@ -4296,11 +4297,14 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
       renderCalib();
     },
     'sync-test': function () { closeSheet(); openSyncTest(); },
-    'sync-cancel': function () { if (ST) { S.settings.metronome = ST.prevMetro; ST = null; } closeSheet(); },
+    'sync-cancel': function () { if (ST) { S.settings.metronome = ST.prevMetro; S.settings.visAdjMs = ST.prevVis; saveSettings(); ST = null; } closeSheet(); updatePlayhead(true); },
+    'sync-done': finishSyncTest,
+    'vis-reset': function () { S.settings.visAdjMs = 0; saveSettings(); rerenderSheet(); if (S.view === 'beat') renderBeat(); toast('Anzeige-Abstimmung zurückgesetzt'); },
     'vis-adj': function (el) {
       S.settings.visAdjMs = clamp((S.settings.visAdjMs || 0) + Number(el.dataset.v), -300, 900); saveSettings();
+      var sv = $('#syncVal');
+      if (sv && sheetKind === 'sync') { sv.textContent = (S.settings.visAdjMs > 0 ? '+' : '') + S.settings.visAdjMs + ' ms'; return; }
       rerenderSheet(); if (S.view === 'beat') renderBeat(); updatePlayhead(true);
-      toast('Anzeige: ' + (S.settings.visAdjMs > 0 ? '+' : '') + S.settings.visAdjMs + ' ms');
     },
     'click-adj': function (el) {
       S.settings.clickAdjMs = clamp((S.settings.clickAdjMs || 0) + Number(el.dataset.v), -300, 300); saveSettings();
@@ -4573,9 +4577,12 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
     'calib-back': { t: 'Zurück zu Takt 1', d: 'Zurück zum ersten Schritt.' },
     'calib-bar': { t: 'Anderer Takt', d: 'Wählt einen früheren oder späteren Takt zum Ausrichten. Je weiter hinten, desto genauer wird das Tempo.' },
     '#calibCanvas': { t: 'Vergrößerte Wellenform', d: 'Die Ausschläge sind die Schläge im Beat. Tippe oder zieh irgendwo, um die rote Linie dorthin zu setzen. Orange Linien = Taktanfänge, dünne = Schläge.' },
-    'sync-test': { t: 'Mittipp-Test', d: 'Spielt den Klick ab, du tippst 8-mal auf das, was du hörst. Daraus misst die App die echte Ton-Verzögerung deines Geräts (z. B. Bluetooth) und lässt Raster, Uhr und Karaoke genau dann aufleuchten, wenn du den Ton hörst. Wird pro Gerät gespeichert.' },
-    'vis-adj': { t: 'Anzeige früher/später', d: 'Feinjustierung: Leuchtet das Raster vor dem Klick auf, „Anzeige später“ tippen – leuchtet es danach auf, „Anzeige früher“. Ändert nur die Anzeige (und Tippen), nicht den Ton.' },
-    'vis-sync': { t: 'Anzeige und Ton', d: 'Handys geben Ton mit Verzögerung aus, mit Bluetooth oft 0,2–0,4 s. Die App verzögert die Anzeige automatisch passend; stimmt es nicht, hilft der Mittipp-Test.' },
+    'sync-test': { t: 'Anzeige abstimmen', d: 'Ein Kreis blinkt auf jedem Schlag, der Klick läuft dazu. Du stellst das Blinken so ein, dass es gleichzeitig mit dem Klick kommt – danach leuchten Raster, Uhr und Karaoke genau dann, wenn du den Ton hörst. Wird für dieses Gerät gespeichert.' },
+    'vis-reset': { t: 'Zurücksetzen', d: 'Setzt die Abstimmung auf 0 – dann gilt nur noch der automatische Ausgleich.' },
+    'sync-done': { t: 'Passt so', d: 'Speichert die Einstellung für dieses Gerät.' },
+    'sync-cancel': { t: 'Abbrechen', d: 'Verwirft die Änderung.' },
+    'vis-adj': { t: 'Blinken früher/später', d: 'Blinkt der Kreis vor dem Klick, „später“ tippen – blinkt er danach, „früher“. Ändert nur die Anzeige (und das Mittippen), nicht den Ton.' },
+    'vis-sync': { t: 'Anzeige und Ton', d: 'Handys geben Ton mit Verzögerung aus, mit Bluetooth oft 0,2–0,4 s. Die App verzögert die Anzeige automatisch passend; stimmt es nicht, hilft „Anzeige abstimmen“.' },
     'click-adj': { t: 'Klick-Ausgleich', d: 'Nur für verlangsamte Wiedergabe (unter 100 %): Verschiebt den hörbaren Klick, nicht das Raster. Bei 100 % sind Beat und Klick immer synchron, weil beide über dieselbe Audio-Uhr laufen.' },
     'auto-latency': { t: 'Gerät automatisch', d: 'Gleicht die vom Browser gemeldete Audio-Verzögerung automatisch aus.' },
     'offset': { t: 'Beginn von Takt 1', d: 'Wo im Beat Takt 1 beginnt, in Millisekunden. Dieser Wert bestimmt das Raster und den Klick. Am genauesten setzt du ihn mit der Lupe.' },
@@ -5104,6 +5111,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
         if (!Array.isArray(st.layers.markers) || st.layers.markers.length !== 6) st.layers.markers = [true, true, true, true, true, true];
         st.lexicon = saved.lexicon || {};
         st.tipsSeen = saved.tipsSeen || {};
+        if (!saved.syncV2) { if (st.visAdjMs) S.pendingSyncReset = true; st.visAdjMs = 0; st.syncV2 = true; }
         S.settings = st;
       }
       applyTheme();
@@ -5117,6 +5125,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
       if (last) { S.cur = last; normalizeSong(last); loadBeatForSong(last); }
       go('library');
       if (!S.settings.introDone) openIntro(0);
+      if (S.pendingSyncReset) { saveSettings(); setTimeout(function () { toast('Anzeige-Abstimmung zurückgesetzt – der alte Tipp-Test hat zu stark verzögert. Neu: Beat → „Anzeige abstimmen“.'); }, 800); }
       if (Store.fallback) toast('Hinweis: eingeschränkter Speicher – Beats können nicht gespeichert werden.');
     }).catch(function (e) {
       document.body.insertAdjacentHTML('afterbegin', '<div class="banner">Fehler beim Start: ' + esc(e && e.message || e) + '</div>');
