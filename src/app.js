@@ -2511,7 +2511,7 @@
     'bars': { t: 'Länge der Zeile', d: 'Diese Zeile ist länger als ein Takt. Ändern über ⋯ an der Zeile → „Takte für diese Zeile“.' },
     'pause': { t: 'Pausentakt', d: 'Ein Takt ohne Text (im Text eine Zeile mit nur „-“). Gut für Pausen zwischen Parts.' },
     'line-menu': { t: 'Zeilen-Menü', d: 'Ab hier abspielen, diese Zeile in Schleife abspielen, Silben automatisch setzen, Länge in Takten ändern, Tap-Aufnahme starten.' },
-    'chip': { t: 'Silbe', d: 'Farbiger Hintergrund = Reim (gleiche Farbe reimt). ´ = betont. Gestrichelter Rand = steht noch nicht im Raster. Unter Bearbeiten → Setzen: gedrückt halten und auf ein Kästchen ziehen.' },
+    'chip': { t: 'Silbe', d: 'Farbiger Hintergrund = Reim (gleiche Farbe reimt). ´ = betont. Gestrichelter Rand = steht noch nicht im Raster. Verschieben: gedrückt halten, bis sie sich anhebt, dann auf ein Kästchen ziehen.' },
     'breath': { t: 'Atempause', d: 'Hier holst du Luft. Setzen/entfernen mit dem Werkzeug Atem oder mit „/“ im Text.' },
     'cell': { t: 'Kästchen im Raster', d: 'Ein Kästchen = ein Zeitpunkt im Takt. Oben steht die Zählzeit: 1, 2, 3, 4 sind die Schläge, „e + a“ die Stellen dazwischen. Die Silbe darin wird an dieser Stelle gerappt.' },
     'breath-cell': { t: 'Atempause im Raster', d: 'Hier ist Platz zum Luftholen – zwischen dieser und der nächsten Silbe ist mindestens ein Kästchen frei.' },
@@ -2718,7 +2718,7 @@
   function suppressNextClick() { suppressUntil = Date.now() + 450; }
 
   function dragSource(t) {
-    if (S.view !== 'flow' || !S.cur || !isEdit() || S.tool !== 'place' || S.helpMode) return null;
+    if (S.view !== 'flow' || !S.cur || S.helpMode || TR) return null;
     var chip = t.closest('#v-flow .chip[data-s]');
     var cell = chip ? null : t.closest('#v-flow .cell.has');
     var el = chip || cell;
@@ -2751,11 +2751,11 @@
     var t = e.target;
     if (!t.closest || t.closest('input, textarea, select, #intro')) return;
     var src = dragSource(t);
-    var hp = S.helpMode ? null : findHelp(t);
+    var hp = (S.helpMode || src) ? null : findHelp(t);
     if (!src && !hp) return;
     G = { id: e.pointerId, mouse: e.pointerType === 'mouse', x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY,
       phase: 'pending', src: src, help: hp, target: null, zone: false };
-    if (src && !G.mouse) G.liftT = setTimeout(liftDrag, 170);
+    if (src && !G.mouse) G.liftT = setTimeout(liftDrag, 150);
     if (hp) {
       G.helpT = setTimeout(function () {
         if (!G || G.phase === 'dragging') return;
@@ -2763,7 +2763,7 @@
         endGesture();
         showHelp(h.key, h.el);
         suppressNextClick();
-      }, src ? 650 : 550);
+      }, 550);
     }
   }, true);
 
@@ -2874,6 +2874,8 @@
   }
   function dropDrag() {
     var src = G.src;
+    var fromView = !isEdit();
+    if (fromView && (G.zone || G.target !== null)) { S.flowMode = 'edit'; S.tool = 'place'; S.sel = null; }
     if (G.zone) {
       pushUndo();
       S.cur.lines[src.line].syl[src.syl].pos = null;
@@ -2886,6 +2888,10 @@
       touch(S.cur, { noRev: true });
       refreshLine(src.line);
       vib(8);
+    }
+    if (fromView && S.flowMode === 'edit') {
+      renderFlow();
+      toast('Verschoben – du bist jetzt im Bearbeiten-Modus', { label: 'Rückgängig', fn: doUndo });
     }
   }
   function endGesture() {
@@ -2917,10 +2923,10 @@
   var INTRO = [
     { i: '🎤', t: 'Willkommen im Songtext-Studio', d: 'Hier schreibst du deine Texte und siehst sofort Silben, Reime und deinen Flow im Takt. Alles bleibt auf deinem Gerät – kein Konto, keine Cloud.' },
     { i: '✎', t: '1 · Text', d: 'Kopiere oder schreib deinen Text im Bereich „Text“. Jede Zeile ist ein Takt, die Zahl daneben zählt die Silben. [Hook] als eigene Zeile wird eine Überschrift, „/“ zwischen zwei Wörtern eine Atempause.' },
-    { i: '▦', t: '2 · Flow', d: 'Im „Flow“ liegt unter jeder Zeile ein Raster: ein Takt mit 4 Schlägen, jeder in Kästchen unterteilt (1 e + a 2 e + a …). Unter „Bearbeiten“ hältst du eine Silbe kurz gedrückt und ziehst sie auf das Kästchen, wo du sie rappst.' },
+    { i: '▦', t: '2 · Flow', d: 'Im „Flow“ liegt unter jeder Zeile ein Raster: ein Takt mit 4 Schlägen, jeder in Kästchen unterteilt (1 e + a 2 e + a …). Halte eine Silbe kurz gedrückt, bis sie sich anhebt, und zieh sie auf das Kästchen, wo du sie rappst.' },
     { i: '🎨', t: '3 · Farben', d: 'Gleiche Farbe = gleicher Reimklang, auch über mehrere Silben. „Reim A, B …“ zeigt das Reimschema. Unter „Anzeige“ schaltest du jede Farbe und jedes Zeichen einzeln ein oder aus.' },
     { i: '♫', t: '4 · Beat', d: 'Lade deinen Beat (MP3 oder WAV) im Bereich „Beat“. Das Tempo wird erkannt; du tippst einmal „Takt 1 = jetzt“. Beim Abspielen leuchten dann im Flow die aktuelle Zeile und das aktuelle Kästchen.' },
-    { i: '💡', t: 'Nicht sicher, was ein Knopf macht?', d: 'Halte ihn einfach gedrückt – dann erscheint eine Erklärung. Oder tippe oben rechts auf „?“: Dann erklärt jeder Tipp das Element, statt es auszulösen.' }
+    { i: '💡', t: 'Nicht sicher, was ein Knopf macht?', d: 'Halte ihn einfach gedrückt – dann erscheint eine Erklärung. (Silben hebt Halten dagegen an, damit du sie ziehen kannst.) Oder tippe oben rechts auf „?“: Dann erklärt jeder Tipp das Element, statt es auszulösen.' }
   ];
   var introStep = 0;
   function openIntro(step) {
@@ -2944,7 +2950,7 @@
   var TIPS = {
     library: { t: 'Deine Songs', items: ['Tippe auf einen Song, um ihn zu öffnen. Mit „＋ Neu“ legst du einen an.', 'Über ⋯ an einem Song: duplizieren, als Text exportieren, löschen.', 'Die Songs liegen nur auf diesem Gerät – sichere ab und zu ein Backup (Mehr → Backup).'] },
     text: { t: 'So funktioniert „Text“', items: ['Schreib oder kopiere deinen Text hier rein. Jede Zeile = ein Takt.', 'Die Zahl links zählt die Silben der Zeile.', '[Hook] / [Part 1] als eigene Zeile = Überschrift · „/“ zwischen Wörtern = Atempause · „-“ allein = Pausentakt.', 'Fertig? Unten auf „Flow“ wechseln.'] },
-    'flow-view': { t: 'So liest du den Flow', items: ['Gleiche Farbe = gleicher Reimklang. „Reim A/B“ zeigt, welche Zeilenenden sich reimen.', 'Unter jeder Zeile liegt das Raster: 4 Schläge (1 2 3 4), dazwischen „e + a“. Die Silben in den Kästchen sind dein Flow.', 'Was angezeigt wird, stellst du unter „Anzeige“ ein.', 'Üben: ⋯ an einer Zeile → „Flow dieser Zeile üben“ – der Flow-Klick tickt dir jede Silbe vor.', 'Zum Ändern oben auf „Bearbeiten“ tippen.'] },
+    'flow-view': { t: 'So liest du den Flow', items: ['Gleiche Farbe = gleicher Reimklang. „Reim A/B“ zeigt, welche Zeilenenden sich reimen.', 'Unter jeder Zeile liegt das Raster: 4 Schläge (1 2 3 4), dazwischen „e + a“. Die Silben in den Kästchen sind dein Flow. Verschieben: Silbe gedrückt halten und ziehen.', 'Was angezeigt wird, stellst du unter „Anzeige“ ein.', 'Üben: ⋯ an einer Zeile → „Flow dieser Zeile üben“ – der Flow-Klick tickt dir jede Silbe vor.', 'Zum Ändern oben auf „Bearbeiten“ tippen.'] },
     'flow-edit': { t: 'So setzt du Silben in den Takt', items: ['Silbe kurz gedrückt halten, bis sie sich anhebt – dann auf das Kästchen ziehen, auf dem du sie rappst. Loslassen = fertig.', 'Schneller für den Anfang: ⋯ an der Zeile → „Nacheinander setzen“, danach einzelne Silben zurechtziehen.', 'Gestrichelte Silben stehen noch nicht im Raster. Unten „Hierhin = raus“ nimmt eine Silbe wieder heraus.', 'Weitere Werkzeuge: Akzent (betonte Silben), Marker (eigene Farben), Atem (Atempausen).'] },
     beat: { t: 'So bringst du den Beat ins Raster', items: ['Lade deinen Beat – das Tempo wird automatisch erkannt.', 'Spiel ihn ab und tippe beim ersten starken Schlag auf „Takt 1 = jetzt“.', 'Schalte den Metronom-Klick ein: passt er zum Beat, stimmt alles. Sonst „10 ms früher/später“ oder „1 Schlag früher/später“.', 'Im Flow siehst du dann beim Abspielen, wo du gerade bist.'] }
   };

@@ -20,7 +20,7 @@ Danach startet sie wie eine App und funktioniert auch ohne Internet.
 - Beim ersten Start führt eine kurze **Einführung** durch die App; jede Seite zeigt beim ersten Besuch eine
   Karte „So funktioniert diese Seite“. Beides lässt sich unter **Mehr → Hilfe** wieder aufrufen.
 - **Flow** hat zwei Modi: **Ansehen** (nur lesen, Farben, Raster) und **Bearbeiten** (Werkzeuge).
-- **Silben in den Takt setzen:** im Modus Bearbeiten → Setzen eine Silbe kurz gedrückt halten, bis sie sich
+- **Silben in den Takt setzen:** im Flow (in jedem Modus) eine Silbe kurz gedrückt halten, bis sie sich
   anhebt, dann auf das Kästchen ziehen. Unten „Hierhin ziehen = aus dem Raster nehmen“. Alternativ: leeres
   Kästchen antippen = nächste freie Silbe kommt dorthin.
 
