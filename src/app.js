@@ -168,7 +168,7 @@
   var S = {
     songs: [], settings: deep(DEFAULT_SETTINGS), cur: null, view: 'library',
     sel: null, tool: 'place', marker: 1, trash: false, q: '', statusFilter: '', tagFilter: '',
-    undo: [], an: null, anKey: '', flowMode: 'view', helpMode: false
+    undo: [], redo: [], an: null, anKey: '', flowMode: 'view', helpMode: false
   };
   var MARKER_NAMES = ['Gelb', 'Grün', 'Türkis', 'Pink', 'Orange', 'Lila'];
   var VOWEL_COLOR = { a: 'var(--r0)', e: 'var(--r1)', i: 'var(--r2)', o: 'var(--r3)', u: 'var(--r4)',
@@ -265,15 +265,29 @@
   }
 
   // ---------------------------------------------------------------- Rückgängig
+  function updateUndoButtons() {
+    var u = $('#undoBtn'); if (u) u.disabled = !S.undo.length;
+    var r = $('#redoBtn'); if (r) r.disabled = !S.redo.length;
+  }
   function pushUndo() {
     if (!S.cur) return;
     S.undo.push(JSON.stringify(S.cur.lines));
-    if (S.undo.length > 40) S.undo.shift();
-    var b = $('#undoBtn'); if (b) b.disabled = false;
+    if (S.undo.length > 60) S.undo.shift();
+    S.redo = [];
+    updateUndoButtons();
   }
   function doUndo() {
     if (!S.cur || !S.undo.length) return;
+    S.redo.push(JSON.stringify(S.cur.lines));
     S.cur.lines = JSON.parse(S.undo.pop());
+    touch(S.cur);
+    S.sel = null;
+    renderFlow();
+  }
+  function doRedo() {
+    if (!S.cur || !S.redo.length) return;
+    S.undo.push(JSON.stringify(S.cur.lines));
+    S.cur.lines = JSON.parse(S.redo.pop());
     touch(S.cur);
     S.sel = null;
     renderFlow();
@@ -314,7 +328,7 @@
     var changed = !S.cur || S.cur.id !== id;
     S.cur = song;
     normalizeSong(song);
-    S.undo = []; S.sel = null; S.an = null;
+    S.undo = []; S.redo = []; S.sel = null; S.an = null;
     if (changed) fixOrder(song);
     if (changed) S.flowMode = song.lines.some(function (l) { return (l.syl || []).some(function (m) { return m.pos !== null && m.pos !== undefined; }); }) ? 'view' : 'edit';
     S.settings.lastSong = id; saveSettings();
@@ -513,7 +527,7 @@
     var text = ed.value;
     if (text === songText(S.cur)) return;
     S.cur.lines = C.reconcile(S.cur.lines, text, lex(), uid);
-    S.undo = [];
+    S.undo = []; S.redo = [];
     touch(S.cur);
   }, 350);
 
@@ -530,11 +544,12 @@
       '<span class="grow"></span><button class="btn sm" data-act="layers" data-help="layers">Anzeige</button>' +
       '<button class="btn sm icon" data-act="flow-menu" data-help="flow-menu" aria-label="Weitere Aktionen">⋯</button></div>';
     if (edit) {
-      h += '<div class="row nowrap"><div class="seg" role="group" aria-label="Werkzeug">' +
+      h += '<div class="row"><div class="seg tools" role="group" aria-label="Werkzeug">' +
         [['place', 'Setzen'], ['stress', 'Akzent'], ['marker', 'Marker'], ['breath', 'Atem']].map(function (t) {
           return '<button data-act="tool" data-v="' + t[0] + '" data-help="tool-' + t[0] + '" class="' + (S.tool === t[0] ? 'on' : '') + '">' + t[1] + '</button>';
-        }).join('') + '</div><span class="grow"></span>' +
-        '<button class="btn sm icon" id="undoBtn" data-act="undo" data-help="undo" aria-label="Rückgängig"' + (S.undo.length ? '' : ' disabled') + '>↶</button></div>';
+        }).join('') + '</div>' +
+        '<button class="mbtn" id="undoBtn" data-act="undo" data-help="undo" aria-label="Rückgängig"' + (S.undo.length ? '' : ' disabled') + '><span class="mi">↶</span><span class="ml">Zurück</span></button>' +
+        '<button class="mbtn" id="redoBtn" data-act="redo" data-help="redo" aria-label="Wiederherstellen"' + (S.redo.length ? '' : ' disabled') + '><span class="mi">↷</span><span class="ml">Wieder</span></button></div>';
       var rasterBtn = '<button class="btn sm" data-act="raster" data-help="raster">▦ ' + SUB_SHORT[s.subdivision] + '</button>';
       if (S.tool === 'place') {
         h += '<div class="row nowrap"><button class="toggle' + (S.settings.shiftFollowing ? ' on' : '') + '" data-act="shift-toggle" data-help="shift">⇉ mitschieben</button>' +
@@ -2483,6 +2498,7 @@
     'shift-toggle': function () { S.settings.shiftFollowing = !S.settings.shiftFollowing; saveSettings(); renderFlow(); },
     'word-toggle': function () { S.settings.wholeWord = !S.settings.wholeWord; saveSettings(); renderFlow(); },
     'undo': doUndo,
+    'redo': doRedo,
     'layers': layersSheet,
     'layer': function (el) { var L = S.settings.layers; L[el.dataset.v] = !L[el.dataset.v]; saveSettings(); el.classList.toggle('on'); renderFlow(); },
     'layer-marker': function (el) { var L = S.settings.layers, m = Number(el.dataset.v) - 1; L.markers[m] = !L.markers[m]; saveSettings(); el.classList.toggle('on'); renderFlow(); },
@@ -2758,7 +2774,8 @@
     'layers': { t: 'Anzeige', d: 'Hier schaltest du einzeln ein oder aus, was angezeigt wird: Silbenzahl, Raster, Reime, Vokalklänge, Betonungen, Atempausen und jede Markerfarbe.' },
     'legend': { t: 'Legende', d: 'Erklärt die Farben und Zeichen, die gerade sichtbar sind. Antippen öffnet die Anzeige-Einstellungen.' },
     'flow-menu': { t: 'Weitere Aktionen', d: 'Alle Zeilen automatisch setzen, Betonungen vorschlagen, Raster leeren, Tap-Aufnahme, Teleprompter und Drucken.' },
-    'undo': { t: 'Rückgängig', d: 'Macht deine letzte Änderung im Flow rückgängig (mehrfach möglich).' },
+    'undo': { t: 'Zurück (Rückgängig)', d: 'Macht deine letzte Änderung im Flow rückgängig – mehrfach möglich: Verschieben, Setzen, Akzente, Marker, Atempausen, Takte, Tap-Aufnahme. Am Computer auch mit Strg+Z.' },
+    'redo': { t: 'Wieder (Wiederherstellen)', d: 'Holt eine rückgängig gemachte Änderung zurück, falls du zu weit zurückgegangen bist. Am Computer auch mit Strg+Umschalt+Z.' },
     'raster': { t: 'Raster', d: 'Legt fest, in wie viele Kästchen ein Takt geteilt ist: 8tel (8), 16tel (16, Standard), 32tel (32) oder Triolen. Deine Positionen bleiben beim Umschalten erhalten.' },
     'sub-8': { t: '8tel-Raster', d: '8 Kästchen pro Takt – 2 pro Schlag. Für langsame, entspannte Flows.' },
     'sub-16': { t: '16tel-Raster', d: '16 Kästchen pro Takt – 4 pro Schlag (1 e + a). Der Standard für Rap.' },
@@ -3330,7 +3347,8 @@
       else if (e.key === 'ArrowRight') { e.preventDefault(); selMove(1); }
       else if (e.key === 'Backspace' || e.key === 'Delete') { e.preventDefault(); actions['sel-clear'](); }
     }
-    if ((e.ctrlKey || e.metaKey) && e.key === 'z' && S.view === 'flow') { e.preventDefault(); doUndo(); }
+    if ((e.ctrlKey || e.metaKey) && S.view === 'flow' && (e.key === 'y' || (e.shiftKey && (e.key === 'z' || e.key === 'Z')))) { e.preventDefault(); doRedo(); }
+    else if ((e.ctrlKey || e.metaKey) && e.key === 'z' && S.view === 'flow') { e.preventDefault(); doUndo(); }
   });
   document.addEventListener('visibilitychange', function () {
     if (document.visibilityState === 'hidden') { applyTextDebounced.flush(); flushSaves(); maybeSnapshot(S.cur); }

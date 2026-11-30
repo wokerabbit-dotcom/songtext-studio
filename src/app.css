@@ -421,3 +421,11 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
 .gx-label { font-size: 11px; font-weight: 700; color: var(--fg3); padding: 0 2px 2px; }
 .gx .cell { min-height: 32px; opacity: .9; }
 .lcard.drop-active .gx { border-color: var(--acc); }
+
+/* Rückgängig/Wiederherstellen in der Werkzeugleiste */
+.seg.tools button { padding: 0 7px; }
+.mbtn:disabled { opacity: .35; }
+.ftools .mbtn { flex: none; }
+.ftools .mbtn { width: 44px; }
+.ftools #undoBtn { margin-left: auto; }
+.seg.tools button { padding: 0 6px; }
