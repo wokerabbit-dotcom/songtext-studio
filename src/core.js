@@ -287,18 +287,37 @@
   var LEAD_RE = /^[^0-9A-Za-zÀ-ÖØ-öø-ÿĀ-žß]*/;
   var TRAIL_RE = /[^0-9A-Za-zÀ-ÖØ-öø-ÿĀ-žß]*$/;
 
-  /** Zerlegt eine Zeile in Wörter und Silben. */
+  /** Ein Token aus lauter Schrägstrichen ist eine Atempause ("… Nacht / und …"). */
+  function isBreathToken(tok) { return /^\/+$/.test(tok); }
+  function splitPunct(raw) {
+    var lead = (raw.match(LEAD_RE) || [''])[0];
+    var rest = raw.slice(lead.length);
+    var trail = (rest.match(TRAIL_RE) || [''])[0];
+    return { lead: lead, core: rest.slice(0, rest.length - trail.length), trail: trail };
+  }
+
+  /**
+   * Zerlegt eine Zeile in Wörter und Silben.
+   * Atempausen: "/" als eigenes Wort oder direkt am Wort ("Nacht/"). Ein "/" im Wort
+   * (24/7) ist keine Pause. breaths enthält je Pause den Index der Silbe davor (-1 = Zeilenanfang).
+   */
   function analyzeLine(text, lex) {
     var kind = lineKind(text);
-    var res = { text: text, kind: kind, words: [], syllables: [] };
+    var res = { text: text, kind: kind, words: [], syllables: [], breaths: [] };
     if (kind !== 'lyric') return res;
+    function addBreath() {
+      var k = res.syllables.length - 1;
+      if (res.breaths.indexOf(k) < 0) res.breaths.push(k);
+    }
     var tokens = text.split(/\s+/).filter(Boolean);
     for (var t = 0; t < tokens.length; t++) {
       var raw = tokens[t];
-      var lead = (raw.match(LEAD_RE) || [''])[0];
-      var rest = raw.slice(lead.length);
-      var trail = (rest.match(TRAIL_RE) || [''])[0];
-      var core = rest.slice(0, rest.length - trail.length);
+      if (isBreathToken(raw)) { addBreath(); continue; }
+      var pp = splitPunct(raw);
+      var lead = pp.lead, core = pp.core, trail = pp.trail;
+      if (lead.indexOf('/') >= 0) { addBreath(); lead = lead.replace(/\//g, ''); }
+      var breathAfter = trail.indexOf('/') >= 0;
+      if (breathAfter) trail = trail.replace(/\//g, '');
       var word = { raw: raw, lead: lead, core: core, trail: trail, syl: [], first: res.syllables.length };
       if (core) {
         var syls = syllabifyCore(core, lex);
@@ -312,8 +331,52 @@
         }
       }
       res.words.push(word);
+      if (breathAfter) addBreath();
     }
+    res.breaths.sort(function (a, b) { return a - b; });
     return res;
+  }
+
+  /**
+   * Setzt oder entfernt die Atempause nach Wort Nr. wordIdx (Zählung wie analyzeLine().words;
+   * -1 = am Zeilenanfang). Gibt den neuen Zeilentext zurück.
+   */
+  function toggleBreath(text, wordIdx) {
+    var parts = text.split(/(\s+)/);
+    function isWs(x) { return !x || /^\s+$/.test(x); }
+    var tokIdx = -1, wi = -1;
+    if (wordIdx >= 0) {
+      for (var i = 0; i < parts.length; i++) {
+        if (isWs(parts[i]) || isBreathToken(parts[i])) continue;
+        wi++;
+        if (wi === wordIdx) { tokIdx = i; break; }
+      }
+      if (tokIdx < 0) return text;
+      var pp = splitPunct(parts[tokIdx]);
+      if (pp.trail.indexOf('/') >= 0) {
+        parts[tokIdx] = pp.lead + pp.core + pp.trail.replace(/\//g, '');
+        return parts.join('');
+      }
+    }
+    var j = tokIdx + 1;
+    while (j < parts.length && isWs(parts[j])) j++;
+    if (j < parts.length && isBreathToken(parts[j])) {
+      var from = j, to = j + 1;
+      if (from > 0 && isWs(parts[from - 1]) && tokIdx >= 0) from--;
+      else if (to < parts.length && isWs(parts[to])) to++;
+      parts.splice(from, to - from);
+      return parts.join('');
+    }
+    if (j < parts.length) {
+      var np = splitPunct(parts[j]);
+      if (np.lead.indexOf('/') >= 0) {
+        parts[j] = np.lead.replace(/\//g, '') + np.core + np.trail;
+        return parts.join('');
+      }
+    }
+    if (tokIdx < 0) return '/ ' + text.replace(/^\s+/, '');
+    parts.splice(tokIdx + 1, 0, ' /');
+    return parts.join('');
   }
 
   function countSyllables(text, lex) {
@@ -602,8 +665,28 @@
       a.words.forEach(function (w) { if (w.core) { words++; uniq[w.core.toLowerCase()] = 1; } });
       if (rhymes) rhymes.sylGroup[i].forEach(function (g) { if (g !== null) rhymeSyl++; });
     });
+    // Atempausen und längste Phrase ohne Luftholen (Abschnitte und Pausentakte trennen Phrasen)
+    var breaths = 0, run = 0, longest = 0, runStart = -1, longestFrom = -1, longestTo = -1;
+    analyses.forEach(function (a, i) {
+      if (a.kind !== 'lyric') { run = 0; runStart = -1; return; }
+      var br = a.breaths || [];
+      breaths += br.length;
+      var prev = -1;
+      br.concat([a.syllables.length - 1]).forEach(function (k, idx) {
+        var isBreath = idx < br.length;
+        var seg = k - prev;
+        if (seg > 0) {
+          if (runStart < 0) runStart = i;
+          run += seg;
+          if (run > longest) { longest = run; longestFrom = runStart; longestTo = i; }
+        }
+        if (isBreath) { run = 0; runStart = -1; }
+        prev = k;
+      });
+    });
     var avg = bars ? syl / bars : 0;
     return {
+      breaths: breaths, longestPhrase: longest, longestFrom: longestFrom, longestTo: longestTo,
       syllables: syl, bars: bars, words: words, unique: Object.keys(uniq).length,
       avgPerBar: avg, maxPerBar: perBar.length ? Math.max.apply(null, perBar) : 0,
       perBar: perBar, sylPerSec: bpm ? avg / barSeconds(bpm) : 0,
@@ -744,7 +827,7 @@
     TICKS: TICKS, SUBDIVISIONS: SUBDIVISIONS, VOWEL_CLASSES: VOWEL_CLASSES,
     DEFAULT_LEXICON: DEFAULT_LEXICON,
     syllabifyCore: syllabifyCore, syllabifyPlain: syllabifyPlain, lexKey: lexKey,
-    lineKind: lineKind, analyzeLine: analyzeLine, countSyllables: countSyllables,
+    lineKind: lineKind, analyzeLine: analyzeLine, countSyllables: countSyllables, toggleBreath: toggleBreath,
     wordInfo: wordInfo, rhymeTail: rhymeTail, findRhymes: findRhymes, wordRhyme: wordRhyme,
     normCoda: normCoda,
     cellTicks: cellTicks, tickToCell: tickToCell, cellToTick: cellToTick, snapTick: snapTick,

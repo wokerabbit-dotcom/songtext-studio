@@ -12,9 +12,11 @@
   --r6: #3bc9db; --r7: #f783ac; --r8: #a9e34b; --r9: #748ffc; --r10: #e599f7; --r11: #ffa8a8;
   /* Marker */
   --m1: #ffe066; --m2: #69db7c; --m3: #3bc9db; --m4: #f783ac; --m5: #ff922b; --m6: #b197fc;
+  --br: #8ce99a;
   color-scheme: dark;
 }
 :root[data-theme="light"] {
+  --br: #2b8a3e;
   --bg: #f6f6f8; --bg2: #ffffff; --bg3: #eceef3; --line: #dadde5; --line2: #c6cad5;
   --fg: #16181d; --fg2: #4c5361; --fg3: #7c8392; --acc: #e0234e; --acc2: #d97a00;
   --now: #ffd000; --beatline: #b4bac7; --cell: #f1f2f6; --cellbeat: #e4e7ee; --chip: #eef0f4;
@@ -25,6 +27,7 @@
 }
 @media (prefers-color-scheme: light) {
   :root[data-theme="system"] {
+    --br: #2b8a3e;
     --bg: #f6f6f8; --bg2: #ffffff; --bg3: #eceef3; --line: #dadde5; --line2: #c6cad5;
     --fg: #16181d; --fg2: #4c5361; --fg3: #7c8392; --acc: #e0234e; --acc2: #d97a00;
     --now: #ffd000; --beatline: #b4bac7; --cell: #f1f2f6; --cellbeat: #e4e7ee; --chip: #eef0f4;
@@ -194,6 +197,12 @@ kbd { font: 12px var(--mono); background: var(--bg3); border: 1px solid var(--li
 .density { display: flex; align-items: flex-end; gap: 2px; height: 60px; }
 .density span { flex: 1; background: var(--acc); border-radius: 2px 2px 0 0; min-height: 2px; opacity: .85; }
 
+/* Atempausen */
+.chip.breath { background: transparent; border: 0; color: var(--br); font-weight: 900; font-size: 22px; min-width: 16px; padding: 0 3px; justify-content: center; }
+.cell.br .brm { color: var(--br); font-size: 16px; font-weight: 900; background: none; }
+.cell.brtight { box-shadow: inset 3px 0 0 var(--bad); }
+.prompter .pbr { color: var(--br); font-weight: 900; padding: 0 .1em; }
+
 /* ---------- Auswahl-Leiste & Mini-Player ---------- */
 .selbar, .mini { position: fixed; left: 0; right: 0; z-index: 35; display: flex; align-items: center; gap: 6px; padding: 8px 12px;
   background: var(--bg2); border-top: 1px solid var(--line); }
@@ -257,6 +266,10 @@ input[type=range] { width: 100%; accent-color: var(--acc); height: 32px; }
 .tapper .pad { flex: 1; min-height: 180px; border-radius: 20px; border: 2px solid var(--acc); background: color-mix(in srgb, var(--acc) 14%, var(--bg2));
   font-size: 30px; font-weight: 900; color: var(--fg); touch-action: manipulation; user-select: none; -webkit-user-select: none; }
 .tapper .pad.hit { background: color-mix(in srgb, var(--acc) 45%, var(--bg2)); }
+
+/* ---------- Tippen: Leisten ausblenden, damit die Schreibzeile sichtbar bleibt ---------- */
+body.typing .nav, body.typing .mini, body.typing .selbar { display: none !important; }
+body.typing, body.typing.has-mini, body.typing.has-sel { padding-bottom: 45vh; }
 
 /* ---------- Toast ---------- */
 .toast { position: fixed; left: 50%; bottom: calc(var(--nav-h) + var(--safe-b) + 80px); transform: translateX(-50%) translateY(20px);

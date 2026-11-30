@@ -19,6 +19,8 @@ function test(name, fn) {
   catch (e) { failed++; console.log('  ✗ ' + name + '\n    ' + e.message); }
 }
 const syl = (w, lex) => C.syllabifyCore(w, lex).join('·');
+let m0 = 0;
+const id0 = () => 'b' + (m0++);
 
 console.log('Silben');
 test('deutsche Grundwörter', () => {
@@ -99,6 +101,48 @@ test('Funktionswörter reimen nicht mitten in der Zeile', () => {
   const an = ['die Sonne scheint', 'sie wartet hier'].map((l) => C.analyzeLine(l));
   const r = C.findRhymes(an);
   assert.equal(r.sylGroup[0][0], null);
+});
+
+console.log('Atempausen');
+test('„/“ markiert Atempausen, zählt aber nicht als Silbe', () => {
+  const a = C.analyzeLine('Jede Nacht / und ich schreib');
+  assert.equal(a.syllables.length, 6);
+  assert.deepEqual(Array.from(a.breaths), [2]);
+  assert.deepEqual(Array.from(C.analyzeLine('Jede Nacht/ und ich').breaths), [2]);
+  assert.deepEqual(Array.from(C.analyzeLine('Nacht /Tag').breaths), [0]);
+  assert.deepEqual(Array.from(C.analyzeLine('/ Jede Nacht').breaths), [-1]);
+  assert.equal(C.countSyllables('Jede Nacht / und ich schreib'), 6);
+});
+test('24/7 ist keine Atempause', () => {
+  const a = C.analyzeLine('24/7 am Start');
+  assert.deepEqual(Array.from(a.breaths), []);
+  assert.equal(a.syllables[0].t, '24/7');
+});
+test('Atempause setzen und wieder entfernen', () => {
+  const x = 'Jede Nacht und ich schreib';
+  const y = C.toggleBreath(x, 1);
+  assert.equal(y, 'Jede Nacht / und ich schreib');
+  assert.equal(C.toggleBreath(y, 1), x);
+  assert.equal(C.toggleBreath('Jede Nacht/ und', 1), 'Jede Nacht und');
+  assert.equal(C.toggleBreath('Jede Nacht /und', 1), 'Jede Nacht und');
+  assert.equal(C.toggleBreath('Hallo Welt', -1), '/ Hallo Welt');
+  assert.equal(C.toggleBreath('/ Hallo Welt', -1), 'Hallo Welt');
+  assert.equal(C.toggleBreath('Hallo Welt', 1), 'Hallo Welt /');
+});
+test('Atempausen ändern die Markierungen der Wörter nicht', () => {
+  const old = C.reconcile([], 'Jede Nacht und ich schreib', {}, id0);
+  old[0].syl.forEach((m, k) => { m.pos = k * 6; });
+  const neu = C.reconcile(old, 'Jede Nacht / und ich schreib', {}, id0);
+  assert.deepEqual(Array.from(neu[0].syl, (m) => m.pos), [0, 6, 12, 18, 24, 30]);
+});
+test('Statistik: längste Phrase ohne Atem', () => {
+  const texts = ['[Part 1]', 'eins zwei drei / vier', 'fünf sechs sieben acht', '-', 'neun zehn'];
+  const an = texts.map((t) => C.analyzeLine(t));
+  const st = C.stats(an, texts.map((t) => ({ text: t, bars: 1 })), 90, null);
+  assert.equal(st.breaths, 1);
+  assert.equal(st.longestPhrase, 6);
+  assert.equal(st.longestFrom, 1);
+  assert.equal(st.longestTo, 2);
 });
 
 console.log('Raster & Zeitachse');

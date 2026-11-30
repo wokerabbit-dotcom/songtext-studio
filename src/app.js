@@ -159,7 +159,7 @@
   // ================================================================ Zustand
   var DEFAULT_SETTINGS = {
     theme: 'dark',
-    layers: { count: true, grid: true, labels: true, rhymes: true, vowels: false, stress: true, markers: [true, true, true, true, true, true] },
+    layers: { count: true, grid: true, labels: true, rhymes: true, vowels: false, stress: true, breaths: true, markers: [true, true, true, true, true, true] },
     lexicon: {}, lastExport: 0, shiftFollowing: true, wholeWord: false,
     metronome: false, metroVol: 0.6, preroll: true, follow: true, tapOffsetMs: 0,
     prompterSize: 34, sort: 'updated', demoDone: false, lastSong: null
@@ -440,7 +440,7 @@
       '<button class="btn sm" data-act="paste">📋 Einfügen</button><button class="btn sm" data-act="nav" data-view="flow">Zum Flow ▦</button></div>' +
       '<div class="editor"><div class="gutter" id="gutter" aria-hidden="true"></div><div class="edwrap"><div class="mirror" id="mirror"></div>' +
       '<textarea id="ed" spellcheck="false" autocomplete="off" autocapitalize="sentences" placeholder="Text hier reinkopieren oder schreiben…\n\n[Hook]\nErste Zeile vom Hook\nZweite Zeile\n\n[Part 1]\n…"></textarea></div></div>' +
-      '<p class="muted">Jede Zeile ist ein Takt (im Flow pro Zeile änderbar). <b>[Hook]</b>, <b>[Part 1]</b> … werden Abschnitte, eine Zeile mit nur <b>-</b> ist ein Pausentakt. Die Zahl links ist die Silbenzahl.</p>' +
+      '<p class="muted">Jede Zeile ist ein Takt (im Flow pro Zeile änderbar). <b>[Hook]</b>, <b>[Part 1]</b> … werden Abschnitte, eine Zeile mit nur <b>-</b> ist ein Pausentakt, <b>/</b> zwischen zwei Wörtern eine Atempause. Die Zahl links ist die Silbenzahl.</p>' +
       '<div class="card"><h3>Notizen & Ideen</h3><textarea id="fNotes" rows="5" placeholder="Punchlines, Reimsammlung, Konzept, Referenzen…">' + esc(s.notes || '') + '</textarea></div>';
     var ed = $('#ed');
     ed.value = songText(s);
@@ -466,8 +466,25 @@
       else if (kind === 'pause') html += '<span style="top:' + top + 'px">–</span>';
     }
     gutter.innerHTML = html;
+    ensureCaretVisible();
     var info = $('#textInfo');
     if (info) info.textContent = lyr + ' Zeilen · ' + total + ' Silben' + (lyr ? ' · Ø ' + (total / lyr).toFixed(1) + ' pro Zeile' : '');
+  }
+  /** Hält die Zeile mit dem Cursor zwischen Kopfleiste und Tastatur sichtbar. */
+  function ensureCaretVisible() {
+    var ed = $('#ed'), mirror = $('#mirror');
+    if (!ed || !mirror || document.activeElement !== ed) return;
+    var idx = ed.value.slice(0, ed.selectionStart).split('\n').length - 1;
+    var el = mirror.children[idx];
+    if (!el) return;
+    var r = el.getBoundingClientRect();
+    var vv = window.visualViewport;
+    var top0 = vv ? vv.offsetTop : 0, vh = vv ? vv.height : window.innerHeight;
+    var head = $('.top') ? $('.top').getBoundingClientRect().bottom : 0;
+    var margin = 28;
+    var bottomLimit = top0 + vh - margin;
+    if (r.bottom > bottomLimit) window.scrollBy(0, r.bottom - bottomLimit);
+    else if (r.top < Math.max(head, top0) + margin) window.scrollBy(0, r.top - (Math.max(head, top0) + margin));
   }
   var applyTextDebounced = debounce(function () {
     var ed = $('#ed');
@@ -491,19 +508,25 @@
       }).join('') + '</div><span class="grow"></span>' +
       '<button class="btn sm" data-act="layers">Ebenen</button></div>' +
       '<div class="row"><div class="seg" role="group" aria-label="Werkzeug">' +
-      [['place', 'Setzen'], ['stress', 'Betonung'], ['marker', 'Marker']].map(function (t) {
+      [['place', 'Setzen'], ['stress', 'Akzent'], ['marker', 'Marker'], ['breath', 'Atem']].map(function (t) {
         return '<button data-act="tool" data-v="' + t[0] + '" class="' + (S.tool === t[0] ? 'on' : '') + '">' + t[1] + '</button>';
       }).join('') + '</div><span class="grow"></span>' +
-      '<button class="btn sm icon" id="undoBtn" data-act="undo" title="Rückgängig" aria-label="Rückgängig"' + (S.undo.length ? '' : ' disabled') + '>↶</button>' +
-      '<button class="btn sm icon" data-act="flow-menu" aria-label="Weitere Aktionen">⋯</button></div>';
+      '<button class="btn sm icon" id="undoBtn" data-act="undo" title="Rückgängig" aria-label="Rückgängig"' + (S.undo.length ? '' : ' disabled') + '>↶</button></div>';
+    var menuBtn = '<span class="grow"></span><button class="btn sm icon" data-act="flow-menu" aria-label="Weitere Aktionen">⋯</button>';
     if (S.tool === 'place') {
-      h += '<div class="row"><button class="toggle' + (S.settings.shiftFollowing ? ' on' : '') + '" data-act="shift-toggle" title="Beim Verschieben die folgenden Silben mitnehmen">⇉ Folgende mitschieben</button>' +
-        '<span class="muted small">Leeres Feld antippen = nächste Silbe</span></div>';
+      h += '<div class="row nowrap"><button class="toggle' + (S.settings.shiftFollowing ? ' on' : '') + '" data-act="shift-toggle" title="Beim Verschieben die folgenden Silben mitnehmen">⇉ mitschieben</button>' +
+        '<span class="muted small">Leeres Feld = nächste Silbe</span>' + menuBtn + '</div>';
+    }
+    if (S.tool === 'stress') {
+      h += '<div class="row nowrap"><span class="muted small">Silbe antippen = Betonung an/aus</span>' + menuBtn + '</div>';
+    }
+    if (S.tool === 'breath') {
+      h += '<div class="row nowrap"><span class="muted small">Silbe antippen = Atempause danach. Im Text: <b>/</b></span>' + menuBtn + '</div>';
     }
     if (S.tool === 'marker') {
       h += '<div class="row"><button class="toggle' + (S.settings.wholeWord ? ' on' : '') + '" data-act="word-toggle">ganzes Wort</button>' + [1, 2, 3, 4, 5, 6].map(function (m) {
         return '<button class="swatch' + (S.marker === m ? ' on' : '') + '" style="background:var(--m' + m + ')" data-act="marker" data-v="' + m + '" aria-label="Marker ' + MARKER_NAMES[m - 1] + '"></button>';
-      }).join('') + '<button class="swatch erase' + (S.marker === 0 ? ' on' : '') + '" data-act="marker" data-v="0" aria-label="Radierer"></button></div>';
+      }).join('') + '<button class="swatch erase' + (S.marker === 0 ? ' on' : '') + '" data-act="marker" data-v="0" aria-label="Radierer"></button>' + menuBtn + '</div>';
     }
     h += '</div>';
     var A = getAn();
@@ -554,7 +577,12 @@
     if (bars > 1) h += '<span class="pill">' + bars + ' Takte</span>';
     h += '<span class="grow"></span><button class="lmenu" data-act="line-menu" aria-label="Zeilen-Menü">⋯</button></div>';
     // Silben-Chips
+    var showBr = L.breaths;
+    var brSet = {};
+    (a.breaths || []).forEach(function (k) { brSet[k] = true; });
+    var brChip = function (k) { return showBr ? '<span class="chip breath" data-b="' + k + '" title="Atempause">’</span>' : ''; };
     h += '<div class="chips">';
+    if (brSet[-1]) h += brChip(-1);
     a.words.forEach(function (w) {
       if (!w.syl.length) { h += '<span class="word"><span class="chip" style="opacity:.6">' + esc(w.raw) + '</span></span>'; return; }
       h += '<span class="word">';
@@ -567,6 +595,7 @@
         h += '<span class="chip ' + d.cls.join(' ') + '" data-s="' + k + '"' + cAttr + (d.style ? ' style="' + d.style + '"' : '') + '>' + esc(a.syllables[k].t) + '</span>';
       }
       h += '</span>';
+      if (brSet[w.first + w.syl.length - 1]) h += brChip(w.first + w.syl.length - 1);
     });
     h += '</div>';
     if (L.grid) h += gridHtml(i, A, a.syllables, cells, sub);
@@ -581,6 +610,28 @@
       if (!m || m.pos === null || m.pos === undefined) continue;
       var c = Math.min(C.tickToCell(m.pos, sub), cells - 1);
       (map[c] = map[c] || []).push(k);
+    }
+    // Atempausen: Zeichen ins erste freie Feld nach der Silbe; folgt die nächste Silbe direkt → Warnung
+    var brCell = {}, brTight = {};
+    if (S.settings.layers.breaths && syls.length) {
+      var cellOf = function (k) {
+        var mm = ln.syl[k];
+        return (mm && mm.pos !== null && mm.pos !== undefined) ? Math.min(C.tickToCell(mm.pos, sub), cells - 1) : null;
+      };
+      (A.analyses[i].breaths || []).forEach(function (k) {
+        if (k < 0) {
+          var c0 = cellOf(0);
+          if (c0 !== null && c0 > 0) brCell[c0 - 1] = true;
+          return;
+        }
+        var ck = cellOf(k);
+        if (ck === null) return;
+        var cn = null;
+        for (var j = k + 1; j < syls.length && cn === null; j++) cn = cellOf(j);
+        if (cn === null) { if (ck + 1 < cells) brCell[ck + 1] = true; return; }
+        if (cn - ck > 1) brCell[ck + 1] = true;
+        else brTight[cn] = true;
+      });
     }
     var rowLen = sub > 16 ? sub / 2 : sub;
     var perBeat = sub / 4;
@@ -603,6 +654,10 @@
           if (S.sel && S.sel.line === i && list.indexOf(S.sel.syl) >= 0) cls.push('sel');
           var label = syls[k0].core.replace(/[-’']/g, '');
           inner = '<b data-n="' + (list.length - 1) + '">' + esc(label) + '</b>';
+          if (brTight[cell]) cls.push('brtight');
+        } else if (brCell[cell]) {
+          cls.push('br');
+          inner = '<b class="brm">’</b>';
         }
         h += '<div class="' + cls.join(' ') + '" data-c="' + cell + '"' + (style ? ' style="' + style + '"' : '') + '><i>' + C.countLabel(cell % sub, sub) + '</i>' + inner + '</div>';
       }
@@ -645,9 +700,28 @@
     }
   }
 
+  /** Atempause nach dem Wort setzen/entfernen (ändert den Zeilentext, Silben bleiben gleich). */
+  function toggleBreathAt(i, wordIdx) {
+    var ln = S.cur.lines[i];
+    var neu = C.toggleBreath(ln.text, wordIdx);
+    if (neu === ln.text) return;
+    pushUndo();
+    var before = C.analyzeLine(ln.text, lex()).syllables.length;
+    ln.text = neu;
+    if (C.analyzeLine(neu, lex()).syllables.length !== before) normalizeSong(S.cur);
+    touch(S.cur);
+    refreshLine(i);
+  }
+  function breathWordBefore(i, k) {
+    if (k < 0) return -1;
+    var a = getAn().analyses[i];
+    return a.syllables[k] ? a.syllables[k].w : -1;
+  }
+
   function onChip(i, k) {
     var ln = S.cur.lines[i];
     if (!ln.syl[k]) return;
+    if (S.tool === 'breath') { toggleBreathAt(i, getAn().analyses[i].syllables[k].w); return; }
     if (S.tool === 'place') {
       if (S.sel && S.sel.line === i && S.sel.syl === k) S.sel = null;
       else S.sel = { line: i, syl: k };
@@ -704,6 +778,18 @@
       toast('Alle Silben dieser Zeile sind gesetzt – tippe eine Silbe an, um sie zu verschieben.');
       return;
     }
+    if (S.tool === 'breath') {
+      // Pause nach der letzten Silbe, die vor (oder in) diesem Feld steht
+      var before = -1, bestCell = -1;
+      for (var q = 0; q < ln.syl.length; q++) {
+        var pq = ln.syl[q].pos;
+        if (pq === null || pq === undefined) continue;
+        var cq = C.tickToCell(pq, sub);
+        if (cq <= c && cq >= bestCell) { bestCell = cq; before = q; }
+      }
+      toggleBreathAt(i, breathWordBefore(i, before));
+      return;
+    }
     if (!inCell.length) return;
     onChip(i, inCell[0]);
   }
@@ -736,6 +822,7 @@
       '<button class="btn sm icon" data-act="sel-move" data-v="-1" aria-label="Ein Feld nach links">◀</button>' +
       '<button class="btn sm icon" data-act="sel-move" data-v="1" aria-label="Ein Feld nach rechts">▶</button>' +
       '<button class="btn sm icon" data-act="sel-clear" aria-label="Aus dem Raster nehmen">⌫</button>' +
+      '<button class="btn sm icon" data-act="sel-breath" title="Atempause nach diesem Wort" aria-label="Atempause nach diesem Wort">’</button>' +
       '<button class="btn sm" data-act="word-edit">Silben</button>' +
       '<button class="btn sm icon" data-act="sel-done" aria-label="Fertig">✓</button>';
     bar.classList.remove('hidden');
@@ -795,7 +882,7 @@
     }
     var h = '<h3>Ebenen ein-/ausblenden</h3><div class="row">' +
       tg('count', 'Silbenzahl') + tg('grid', 'Raster') + tg('labels', 'Zählzeiten') + '</div>' +
-      '<hr class="sep"><div class="row">' + tg('rhymes', 'Reime', 'auto') + tg('vowels', 'Vokalklänge', 'auto') + tg('stress', 'Betonungen') + '</div>' +
+      '<hr class="sep"><div class="row">' + tg('rhymes', 'Reime', 'auto') + tg('vowels', 'Vokalklänge', 'auto') + tg('stress', 'Betonungen') + tg('breaths', 'Atempausen ’') + '</div>' +
       '<p class="muted">Reime: gleiche Farbe = gleicher Reimklang (auch mehrsilbig), Buchstabe = Reimschema am Zeilenende. Vokalklänge: farbige Unterstreichung je Vokal.</p>' +
       '<div class="legend">' + Object.keys(VOWEL_COLOR).map(function (v) { return '<span style="--vc:' + VOWEL_COLOR[v] + '">' + v + '</span>'; }).join('') + '</div>' +
       '<hr class="sep"><label class="f">Marker (einzeln)</label><div class="row">' +
@@ -1440,7 +1527,7 @@
     S.cur.lines.forEach(function (l, i) {
       var k = A.kinds[i];
       if (k === 'heading') html += '<div class="ph">' + esc(l.text.trim().replace(/^\[|\]$/g, '')) + '</div>';
-      else if (k === 'lyric') html += '<div class="pl" data-l="' + i + '" data-act="prompt-jump">' + esc(l.text) + '</div>';
+      else if (k === 'lyric') html += '<div class="pl" data-l="' + i + '" data-act="prompt-jump">' + breathHtml(l.text) + '</div>';
       else if (k === 'pause') html += '<div class="pl" data-l="' + i + '" style="opacity:.5">· · ·</div>';
     });
     html += '</div>';
@@ -1449,6 +1536,19 @@
     promptState = -1;
     keepAwake(true);
     updatePrompter();
+  }
+  /** Zeilentext mit hervorgehobenen Atempausen (für den Teleprompter). */
+  function breathHtml(text) {
+    var BR = '<span class="pbr">’</span>';
+    return text.split(/(\s+)/).map(function (tok) {
+      if (!tok || /^\s+$/.test(tok)) return esc(tok);
+      if (/^\/+$/.test(tok)) return BR;
+      var m = tok.match(/^([^0-9A-Za-zÀ-ÖØ-öø-ÿĀ-žß]*)([\s\S]*?)([^0-9A-Za-zÀ-ÖØ-öø-ÿĀ-žß]*)$/);
+      if (!m) return esc(tok);
+      var lead = m[1], trail = m[3];
+      return (lead.indexOf('/') >= 0 ? BR : '') + esc(lead.replace(/\//g, '')) + esc(m[2]) +
+        esc(trail.replace(/\//g, '')) + (trail.indexOf('/') >= 0 ? ' ' + BR : '');
+    }).join('');
   }
   var promptState = -1;
   function updatePrompter() {
@@ -1484,6 +1584,9 @@
         '<span>Silben pro Sekunde</span><b>' + st.sylPerSec.toFixed(2) + '</b>' +
         '<span>Wörter / verschiedene</span><b>' + st.words + ' / ' + st.unique + (st.words ? ' (' + Math.round(st.unique / st.words * 100) + ' %)' : '') + '</b>' +
         '<span>Reimdichte</span><b>' + Math.round(st.rhymeDensity * 100) + ' % der Silben reimen</b>' +
+        '<span>Atempausen</span><b>' + st.breaths + '</b>' +
+        '<span>Längste Phrase ohne Atem</span><b>' + st.longestPhrase + ' Silben' +
+        (st.longestFrom >= 0 ? ' (Takt ' + (A.tl.starts[st.longestFrom] + 1) + '–' + (A.tl.starts[st.longestTo] + A.tl.bars[st.longestTo]) + ')' : '') + '</b>' +
         '</div>';
       if (st.perBar.length) {
         var mx = Math.max.apply(null, st.perBar.concat([1]));
@@ -1521,6 +1624,7 @@
       '<li><b>Ebenen</b>: Reime, Vokalklänge, Betonungen und jede Markerfarbe einzeln ein-/ausblenden.</li>' +
       '<li><b>Beat</b>: MP3/WAV laden, BPM erkennen oder tappen, „Takt 1 = jetzt“ setzen – der Flow zeigt live, wo du bist.</li>' +
       '<li><b>Tap-Aufnahme</b>: Beat läuft, du tippst bei jeder Silbe – die App setzt sie automatisch ins Raster.</li>' +
+      '<li><b>Atempausen</b>: im Text <b>/</b> zwischen zwei Wörter schreiben oder im Flow Werkzeug „Atem“ → Silbe antippen. Im Raster steht ’ im freien Feld; rot umrandet heißt: keine Zeit zum Atmen.</li>' +
       '<li>Silben falsch gezählt? Silbe antippen → „Silben“ → korrigieren. Gilt für alle Songs.</li>' +
       '</ol><p class="muted">Songtext-Studio ' + VERSION + ' · läuft komplett offline, keine Daten verlassen dein Gerät.</p></div>';
     v.innerHTML = h;
@@ -1806,6 +1910,7 @@
     'sel-clear': function () { if (!S.sel) return; pushUndo(); S.cur.lines[S.sel.line].syl[S.sel.syl].pos = null; touch(S.cur, { noRev: true }); refreshLine(S.sel.line); },
     'sel-done': function () { S.sel = null; refreshSelection(); },
     'word-edit': wordEditSheet,
+    'sel-breath': function () { if (S.sel) toggleBreathAt(S.sel.line, getAn().analyses[S.sel.line].syllables[S.sel.syl].w); },
     'play': function () { tToggle(); },
     'metro-toggle': function () { S.settings.metronome = !S.settings.metronome; saveSettings(); if (S.settings.metronome) actx(); renderMini(); if (S.view === 'beat') renderBeat(); },
     'follow-toggle': function () { S.settings.follow = !S.settings.follow; saveSettings(); renderMini(); if (S.view === 'beat') renderBeat(); },
@@ -1920,6 +2025,12 @@
       return;
     }
     if (S.view === 'flow' && S.cur) {
+      var bchip = ev.target.closest('#v-flow .chip.breath[data-b]');
+      if (bchip) {
+        if (S.tool === 'breath') toggleBreathAt(Number(bchip.closest('[data-l]').dataset.l), breathWordBefore(Number(bchip.closest('[data-l]').dataset.l), Number(bchip.dataset.b)));
+        else toast('Atempause – zum Entfernen Werkzeug „Atem“ wählen');
+        return;
+      }
       var chip = ev.target.closest('#v-flow .chip[data-s]');
       if (chip) { onChip(Number(chip.closest('[data-l]').dataset.l), Number(chip.dataset.s)); return; }
       var cell = ev.target.closest('#v-flow .cell[data-c]');
@@ -1978,6 +2089,34 @@
     }
   });
   var updateGutterDebounced = debounce(updateGutter, 120);
+
+  // Beim Tippen Navigation und Player ausblenden (sonst verdecken sie bei offener Tastatur die Schreibzeile)
+  var TYPING_SEL = 'textarea, input[type=text], input[type=search], input[type=number]';
+  // Leisten nur ausblenden, wenn ein Eingabefeld fokussiert UND die Tastatur offen ist
+  // (sichtbare Höhe deutlich kleiner als sonst). Schließt Android die Tastatur per Zurück-Taste,
+  // bleibt der Fokus im Feld – dann müssen die Leisten trotzdem zurückkommen.
+  var vpMax = 0, vpWidth = 0;
+  function updateTyping() {
+    var vv = window.visualViewport;
+    var h = vv ? vv.height : window.innerHeight, w = vv ? vv.width : window.innerWidth;
+    if (Math.abs(w - vpWidth) > 40) { vpWidth = w; vpMax = h; }
+    if (h > vpMax) vpMax = h;
+    var a = document.activeElement;
+    var focused = !!(a && a.matches && a.matches(TYPING_SEL));
+    var keyboard = h < vpMax * 0.78;
+    var was = document.body.classList.contains('typing');
+    document.body.classList.toggle('typing', focused && keyboard);
+    if (!was && focused && keyboard) setTimeout(ensureCaretVisible, 60);
+  }
+  document.addEventListener('focusin', function (e) {
+    updateTyping();
+    if (e.target.id === 'ed') setTimeout(ensureCaretVisible, 350);
+  });
+  document.addEventListener('focusout', function () { setTimeout(updateTyping, 50); });
+  document.addEventListener('selectionchange', function () { if (document.activeElement && document.activeElement.id === 'ed') ensureCaretVisible(); });
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', function () { updateTyping(); setTimeout(ensureCaretVisible, 50); });
+  else window.addEventListener('resize', updateTyping);
+  updateTyping();
   document.addEventListener('change', function (ev) {
     var t = ev.target;
     switch (t.id) {
