@@ -245,5 +245,25 @@ for (const bpm of [90, 140, 72]) {
   });
 }
 
+test('BPM-Vorschläge enthalten 3:4 (z. B. 76 zu 101)', () => {
+  const det = C.detectBpm(clickTrack(76, 30, 22050, 0.2), 22050);
+  assert.ok(Array.from(det.candidates).some((c) => Math.abs(c - 76) < 1), 'Kandidaten ' + Array.from(det.candidates));
+});
+console.log('Lupe & Einrasten');
+test('Hüllkurve und Einrasten auf den Kick', () => {
+  const sr = 22050, s = clickTrack(95, 10, sr, 0.5);
+  const env = C.envelope(s, sr, 200);
+  assert.equal(env.length, 2000);
+  const hit = C.snapOnset(env, 200, 0.62, 0.25, 0.08);   // zu spät getippt
+  assert.ok(hit && Math.abs(hit.t - 0.5) < 0.012, 'eingerastet bei ' + (hit && hit.t));
+  const hit2 = C.snapOnset(env, 200, 0.5 + 8 * 60 / 95 - 0.03, 0.06, 0.06);
+  assert.ok(Math.abs(hit2.t - (0.5 + 8 * 60 / 95)) < 0.012, 'zweiter Kick ' + hit2.t);
+  assert.ok(hit.strength > 3 * C.onsetMedian(env));
+});
+test('Tempo aus zwei Punkten', () => {
+  assert.ok(Math.abs(C.bpmFromTwoPoints(0.5, 0.5 + 32 * 4 * 60 / 95, 33) - 95) < 1e-9);
+  assert.equal(C.bpmFromTwoPoints(1, 0.5, 9), null);
+});
+
 console.log(`\n${passed} bestanden, ${failed} fehlgeschlagen`);
 process.exit(failed ? 1 : 0);

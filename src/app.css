@@ -395,3 +395,20 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
 .prompter .pl.cur .ks.unpl { color: #fff; }
 .sheet.practice .sheet-bg { background: transparent; }
 .sheet.practice .sheet-body { box-shadow: 0 -10px 30px rgba(0,0,0,.45); }
+
+.beatname { display: block; overflow-wrap: anywhere; word-break: break-word; }
+.song .t, .song .first, .card h3 { overflow-wrap: anywhere; }
+
+/* ================= Lupe ================= */
+.calib { position: fixed; inset: 0; z-index: 66; background: var(--bg); overflow-y: auto;
+  padding: calc(10px + var(--safe-t)) 14px calc(16px + var(--safe-b)); }
+.cbar { display: flex; align-items: center; gap: 10px; }
+.cbar .grow { font-size: 16px; }
+.cinfo { font-size: 14px; color: var(--fg2); margin: 8px 0 10px; }
+.cl-red { color: var(--acc); }
+.cwrap { position: relative; }
+#calibCanvas { display: block; width: 100%; height: 210px; border-radius: 12px; touch-action: none; cursor: ew-resize; }
+.cload { position: absolute; inset: 0; display: grid; place-items: center; color: var(--fg3); font-size: 14px; }
+.cvals { margin-top: 10px; }
+.cbarno { align-self: center; font-weight: 700; min-width: 70px; text-align: center; }
+.adjval { font-family: var(--mono); min-width: 64px; text-align: center; }

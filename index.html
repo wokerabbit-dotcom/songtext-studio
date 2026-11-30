@@ -412,6 +412,23 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
 .sheet.practice .sheet-bg { background: transparent; }
 .sheet.practice .sheet-body { box-shadow: 0 -10px 30px rgba(0,0,0,.45); }
 
+.beatname { display: block; overflow-wrap: anywhere; word-break: break-word; }
+.song .t, .song .first, .card h3 { overflow-wrap: anywhere; }
+
+/* ================= Lupe ================= */
+.calib { position: fixed; inset: 0; z-index: 66; background: var(--bg); overflow-y: auto;
+  padding: calc(10px + var(--safe-t)) 14px calc(16px + var(--safe-b)); }
+.cbar { display: flex; align-items: center; gap: 10px; }
+.cbar .grow { font-size: 16px; }
+.cinfo { font-size: 14px; color: var(--fg2); margin: 8px 0 10px; }
+.cl-red { color: var(--acc); }
+.cwrap { position: relative; }
+#calibCanvas { display: block; width: 100%; height: 210px; border-radius: 12px; touch-action: none; cursor: ew-resize; }
+.cload { position: absolute; inset: 0; display: grid; place-items: center; color: var(--fg3); font-size: 14px; }
+.cvals { margin-top: 10px; }
+.cbarno { align-self: center; font-weight: 700; min-width: 70px; text-align: center; }
+.adjval { font-family: var(--mono); min-width: 64px; text-align: center; }
+
 </style>
 </head>
 <body>
@@ -450,6 +467,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
 </div>
 <div id="prompter" class="prompter hidden"></div>
 <div id="tapper" class="tapper hidden"></div>
+<div id="calib" class="calib hidden"></div>
 <div id="dropzone" class="dropzone hidden">⌫ Hierhin ziehen = aus dem Raster nehmen</div>
 <div id="intro" class="intro hidden"></div>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
@@ -1235,12 +1253,68 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
     var rounded = Math.round(bpm);
     if (Math.abs(bpm - rounded) < 0.35) bpm = rounded; else bpm = Math.round(bpm * 10) / 10;
     var cands = [bpm];
-    [bpm * 2, bpm / 2].forEach(function (c) { if (c >= 50 && c <= 220) cands.push(Math.round(c * 10) / 10); });
+    // Häufige Verwechslungen: doppelt/halb und 4:3 bzw. 3:4 (Triolen-Gefühl, z. B. 101 statt 76)
+    [bpm * 2, bpm / 2, bpm * 0.75, bpm * 1.5].forEach(function (c) {
+      var r = Math.abs(c - Math.round(c)) < 0.35 ? Math.round(c) : Math.round(c * 10) / 10;
+      if (r >= 55 && r <= 210 && cands.indexOf(r) < 0) cands.push(r);
+    });
     var meanAc = 0, cntAc = 0;
     for (var z = minLag; z <= maxLag; z++) { meanAc += ac[z]; cntAc++; }
     meanAc /= cntAc || 1;
     var confidence = Math.max(0, Math.min(1, (ac[best] / (meanAc || 1) - 1) / 3));
     return { bpm: bpm, offset: top.phase / realFps, candidates: cands, confidence: confidence };
+  }
+
+  /**
+   * Fein aufgelöste Hüllkurve (Spitzenwert je Frame, 0–255) für die Lupe und das Einrasten auf Schläge.
+   * fps = Frames pro Sekunde (Standard 200 → 5 ms).
+   */
+  function envelope(samples, sampleRate, fps) {
+    fps = fps || 200;
+    var hop = sampleRate / fps, n = Math.floor(samples.length / hop);
+    var out = new Array(n), mx = 1e-9, raw = new Float32Array(n);
+    for (var f = 0; f < n; f++) {
+      var a = Math.floor(f * hop), b = Math.floor((f + 1) * hop), m = 0;
+      for (var i = a; i < b; i++) { var v = samples[i]; if (v < 0) v = -v; if (v > m) m = v; }
+      raw[f] = m; if (m > mx) mx = m;
+    }
+    for (var g = 0; g < n; g++) out[g] = Math.round(Math.sqrt(raw[g] / mx) * 255);
+    return out;
+  }
+
+  /** Einsatzstärke je Frame: Anstieg gegenüber den drei Frames davor. */
+  function onsetAt(env, f) {
+    if (f < 1 || f >= env.length) return 0;
+    var prev = Math.max(env[f - 1] || 0, (env[f - 2] || 0) * 0.9, (env[f - 3] || 0) * 0.8);
+    return Math.max(0, env[f] - prev);
+  }
+
+  /**
+   * Sucht im Fenster [t-before, t+after] den stärksten Einsatz (Kick/Snare-Anschlag).
+   * Rückgabe { t, strength } oder null.
+   */
+  function snapOnset(env, fps, t, before, after) {
+    if (!env || !env.length) return null;
+    var a = Math.max(1, Math.floor((t - before) * fps)), b = Math.min(env.length - 1, Math.ceil((t + after) * fps));
+    var best = -1, bestF = -1;
+    for (var f = a; f <= b; f++) { var o = onsetAt(env, f); if (o > best) { best = o; bestF = f; } }
+    if (bestF < 0 || best <= 0) return null;
+    // Anschlag beginnt kurz vor dem Spitzen-Frame: auf den Anfang des steilsten Anstiegs legen
+    return { t: (bestF - 0.5) / fps, strength: best };
+  }
+
+  /** Typische Einsatzstärke (Median) zum Einschätzen, ob ein gefundener Einsatz deutlich ist. */
+  function onsetMedian(env) {
+    var vals = [];
+    for (var f = 1; f < env.length; f += 3) vals.push(onsetAt(env, f));
+    vals.sort(function (x, y) { return x - y; });
+    return vals.length ? vals[Math.floor(vals.length * 0.5)] : 0;
+  }
+
+  /** Tempo aus zwei Punkten: Beginn Takt 1 und Beginn Takt n (4/4). */
+  function bpmFromTwoPoints(t1, tn, n) {
+    if (n <= 1 || tn <= t1) return null;
+    return (n - 1) * 4 * 60 / (tn - t1);
   }
 
   /** Peaks (min/max je Abschnitt) für die Wellenform-Anzeige. */
@@ -1293,7 +1367,8 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
     cellTicks: cellTicks, tickToCell: tickToCell, cellToTick: cellToTick, snapTick: snapTick,
     autoPlace: autoPlace, barsOf: barsOf, timeline: timeline, barSeconds: barSeconds, locate: locate,
     reconcile: reconcile, stats: stats, detectBpm: detectBpm, peaks: peaks, tapTempo: tapTempo,
-    countLabel: countLabel
+    countLabel: countLabel, envelope: envelope, onsetAt: onsetAt, snapOnset: snapOnset, onsetMedian: onsetMedian,
+    bpmFromTwoPoints: bpmFromTwoPoints
   };
   root.SongCore = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
@@ -1466,7 +1541,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
     lexicon: {}, lastExport: 0, shiftFollowing: true, wholeWord: false,
     metronome: false, metroVol: 0.6, preroll: true, follow: true, tapOffsetMs: 0,
     prompterSize: 34, sort: 'updated', demoDone: false, lastSong: null, introDone: false, tipsSeen: {},
-    flowClick: false, flowVol: 0.7, flowAccent: true, playFromCue: true, beatVol: 1
+    flowClick: false, flowVol: 0.7, flowAccent: true, playFromCue: true, beatVol: 1, clickAdjMs: 0, autoLatency: true
   };
   var S = {
     songs: [], settings: deep(DEFAULT_SETTINGS), cur: null, view: 'library',
@@ -2324,6 +2399,16 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
       return '<button data-act="' + act + '" data-v="' + r + '" class="' + (Math.abs(T.rate * 100 - r) < 1 ? 'on' : '') + '">' + r + ' %</button>';
     }).join('') + '</div>';
   }
+  function clickAdjHtml() {
+    var v = S.settings.clickAdjMs || 0;
+    var auto = T.ctx ? Math.round((T.ctx.outputLatency || T.ctx.baseLatency || 0) * 1000) : 0;
+    return '<label class="f" style="margin-top:12px" data-help="click-adj">Klick zu früh oder zu spät?</label><div class="row">' +
+      '<button class="btn sm" data-act="click-adj" data-v="-10">10 ms früher</button>' +
+      '<b class="adjval">' + (v > 0 ? '+' : '') + v + ' ms</b>' +
+      '<button class="btn sm" data-act="click-adj" data-v="10">10 ms später</button>' +
+      tg2('auto-latency-toggle', S.settings.autoLatency, 'Gerät automatisch' + (auto ? ' (' + auto + ' ms)' : ''), 'auto-latency') + '</div>' +
+      '<p class="muted small">Nur falls der Klick beim Abspielen hörbar neben dem Beat liegt (z. B. mit Bluetooth-Kopfhörern). Das Raster bleibt dabei, wo es ist.</p>';
+  }
   function klickHtml() {
     var st = S.settings;
     return '<h3>Klick: Was soll ticken?</h3>' +
@@ -2332,6 +2417,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
       '<div class="klick-row">' + tg2('flow-click-toggle', st.flowClick, '◆ Flow-Klick', 'flow-click') + '<span class="muted small">jede Silbe, die im Raster steht</span></div>' +
       '<input type="range" id="flowVol" min="0" max="1" step="0.05" value="' + st.flowVol + '" data-help="flow-vol">' +
       '<div class="row" style="margin-top:6px">' + tg2('flow-accent-toggle', st.flowAccent, 'Betonte Silben lauter', 'flow-accent') + '</div>' +
+      clickAdjHtml() +
       '<p class="muted small">Der Flow-Klick „tickt dir dein Flowmuster vor“: Er klingt wie ein Holzblock, das Metronom wie ein Piepen. Gestrichelte Silben (noch nicht im Raster) ticken nicht.</p>' +
       '<div class="row" style="justify-content:flex-end"><button class="btn pri" data-act="sheet-close">Fertig</button></div>';
   }
@@ -2428,7 +2514,8 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
   var T = {
     hasBeat: false, url: null, ctx: null, playing: false, vStart: 0, vPos: 0, rate: 1,
     lastBeat: -1e9, loop: null, loopFrom: -1, loopTo: -1, loopPendingA: -1, loopCount: 0, peaks: null, duration: 0,
-    waveImg: null, analyzing: false, flowIdx: 0, flowKey: '', flowTicks: 0, beatGain: null
+    waveImg: null, analyzing: false, flowIdx: 0, flowKey: '', flowTicks: 0, beatGain: null,
+    anchor: null, startReal: -1, env: null, envMedian: 0
   };
   var P = null;   // Übe-Modus: { line, autoUp }
   function actx() {
@@ -2442,8 +2529,32 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
   }
   function songBarSec() { return C.barSeconds(S.cur ? S.cur.bpm : 90); }
   function songOffset() { return S.cur ? (S.cur.offsetMs || 0) / 1000 : 0; }
+  /* audio.currentTime springt auf vielen Handys in Stufen. Für gleichmäßige Klicks wird die Position aus der
+     AudioContext-Uhr fortgeschrieben und nur sanft an currentTime nachgeführt (syncAnchor, alle 25 ms). */
+  function syncAnchor() {
+    if (!T.hasBeat || !T.playing || !T.ctx || T.ctx.state !== 'running') { T.anchor = null; return; }
+    var real = audioEl.currentTime || 0, now = T.ctx.currentTime;
+    if (!T.anchor) {
+      if (T.startReal < 0) T.startReal = real;
+      if (real !== T.startReal) T.anchor = { c: now, m: real };   // erst ankern, wenn der Beat wirklich läuft
+      return;
+    }
+    var est = T.anchor.m + (now - T.anchor.c) * T.rate, err = real - est;
+    if (Math.abs(err) > 0.08) T.anchor = { c: now, m: real };
+    else T.anchor.m += err * 0.05;
+  }
+  function resetAnchor() { T.anchor = null; T.startReal = -1; }
+  /** Verzögerung (s), um die Klicks früher geplant werden müssen, damit sie mit dem Beat zusammenfallen. */
+  function clickShift() {
+    var lat = 0;
+    if (T.hasBeat && T.ctx && S.settings.autoLatency) lat = (T.ctx.outputLatency || T.ctx.baseLatency || 0);
+    return lat - (S.settings.clickAdjMs || 0) / 1000;
+  }
   function tPos() {
-    if (T.hasBeat) return audioEl.currentTime || 0;
+    if (T.hasBeat) {
+      if (T.playing && T.anchor && T.ctx) return T.anchor.m + (T.ctx.currentTime - T.anchor.c) * T.rate;
+      return audioEl.currentTime || 0;
+    }
     if (!T.playing || !T.ctx) return T.vPos;
     return T.vPos + (T.ctx.currentTime - T.vStart) * T.rate;
   }
@@ -2469,6 +2580,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
     T.playing = true;
     T.lastBeat = beatIndexAt(tPos());
     if (tPos() <= songOffset() + 0.01) T.lastBeat = beatIndexAt(tPos()) - 1;
+    resetAnchor();
     resetFlowIdx(tPos());
     applyBeatVol();
     startEngine();
@@ -2477,7 +2589,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
   }
   function tPause() {
     if (!T.playing) return;
-    if (T.hasBeat) audioEl.pause();
+    if (T.hasBeat) { T.anchor = null; audioEl.pause(); }
     else T.vPos = tPos();
     T.playing = false;
     renderTransportState();
@@ -2486,7 +2598,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
   function tToggle(from) { if (T.playing) tPause(); else tPlay(from); }
   function tSeek(t) {
     t = clamp(t, 0, Math.max(0, tDuration() - 0.01));
-    if (T.hasBeat) audioEl.currentTime = t;
+    if (T.hasBeat) { audioEl.currentTime = t; resetAnchor(); }
     else { T.vPos = t; if (T.ctx) T.vStart = T.ctx.currentTime; }
     T.lastBeat = beatIndexAt(t) - 1;
     resetFlowIdx(t);
@@ -2497,6 +2609,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
     if (T.playing && !T.hasBeat) { T.vPos = tPos(); T.vStart = T.ctx.currentTime; }
     T.rate = r;
     audioEl.playbackRate = r;
+    resetAnchor();
   }
   function lineStartSec(i) { return songOffset() + getAn().tl.starts[i] * songBarSec(); }
   function playFromLine(i) {
@@ -2642,30 +2755,32 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
   }
   function engineTick() {
     if (!T.playing) { clearInterval(engineTimer); engineTimer = null; return; }
+    syncAnchor();
     var now = tPos();
+    var shift = clickShift();
     if (T.loop && now >= T.loop.b - 0.008) { tSeek(T.loop.a); now = T.loop.a; onLoopWrap(); }
     if (!T.hasBeat && now >= tDuration()) { tPause(); tSeek(0); return; }
     var loopEnd = T.loop ? T.loop.b - 0.002 : Infinity;
     if (S.settings.flowClick && T.ctx && S.cur) {
       var ev = flowEvents();
       if (T.flowKey !== flowEvCache.key) resetFlowIdx(now);
-      var la = 0.12 * T.rate, g2 = 0;
+      var la = (0.12 + Math.max(0, shift)) * T.rate, g2 = 0;
       while (T.flowIdx < ev.length && g2++ < 24) {
         var e = ev[T.flowIdx];
         if (e.t > now + la || e.t >= loopEnd) break;
-        if (e.t >= now - 0.03) flowTick(T.ctx.currentTime + Math.max(0, (e.t - now) / T.rate), e.accent && S.settings.flowAccent);
+        if (e.t >= now - 0.03) flowTick(T.ctx.currentTime + Math.max(0, (e.t - now) / T.rate - shift), e.accent && S.settings.flowAccent);
         T.flowIdx++;
       }
     }
     if (S.settings.metronome && T.ctx && S.cur) {
       var beat = songBarSec() / 4, off = songOffset();
-      var look = 0.12 * T.rate;
+      var look = (0.12 + Math.max(0, shift)) * T.rate;
       if (T.lastBeat < beatIndexAt(now) - 2) T.lastBeat = beatIndexAt(now) - 1;
       var guard = 0;
       while (guard++ < 8) {
         var nb = T.lastBeat + 1, bt = off + nb * beat;
         if (bt > now + look || bt >= loopEnd) break;
-        if (bt >= now - 0.03 && bt >= 0) click(T.ctx.currentTime + Math.max(0, (bt - now) / T.rate), ((nb % 4) + 4) % 4 === 0);
+        if (bt >= now - 0.03 && bt >= 0) click(T.ctx.currentTime + Math.max(0, (bt - now) / T.rate - shift), ((nb % 4) + 4) % 4 === 0);
         T.lastBeat = nb;
       }
     }
@@ -2688,6 +2803,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
     if (S.view === 'beat') { drawWave(); updateClock(); }
     if (!$('#prompter').classList.contains('hidden')) updatePrompter();
     if (!$('#tapper').classList.contains('hidden')) updateTapperClock();
+    if (CL) drawCalib();
     updateMiniPos();
     if (T.playing) rafId = requestAnimationFrame(frame);
   }
@@ -2769,6 +2885,8 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
     var b = $('#mini .pbtn'); if (b) b.textContent = T.playing ? '❚❚' : '▶';
     var bp = $('#bigPlay'); if (bp) bp.textContent = T.playing ? '❚❚' : '▶';
     var pp = $('#promptPlay'); if (pp) pp.textContent = T.playing ? '❚❚ Pause' : '▶ Start';
+    var cp = $('#clPlay'); if (cp) cp.textContent = T.playing ? '❚❚ Stopp' : '▶ Probehören mit Klick';
+    if (CL && !T.playing) drawCalib();
     var pr = $('#prPlay'); if (pr) pr.textContent = T.playing ? '❚❚ Stopp' : '▶ Start (mit 1 Takt Vorlauf)';
     if (!T.playing) { updatePlayhead(true); updateMiniPos(); }
   }
@@ -2780,7 +2898,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
     var s = S.cur, info = s.beatInfo;
     var h = pageTip('beat') + '<div class="card"><h3>Beat</h3>';
     if (s.beat) {
-      h += '<div class="row"><div class="grow"><b>' + esc(s.beat.name) + '</b><div class="muted">' + fmtBytes(s.beat.size) + (T.duration ? ' · ' + fmtTime(T.duration) : '') +
+      h += '<div class="row"><div class="grow"><b class="beatname">' + esc(s.beat.name) + '</b><div class="muted">' + fmtBytes(s.beat.size) + (T.duration ? ' · ' + fmtTime(T.duration) : '') +
         (T.analyzing ? ' · analysiere…' : '') + '</div></div>' +
         '<button class="btn sm" data-act="beat-load" data-help="beat-load">Ersetzen</button><button class="btn sm danger" data-act="beat-remove" data-help="beat-remove">Entfernen</button></div>';
     } else {
@@ -2798,7 +2916,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
 
     h += '<div class="card"><h3>Tempo</h3>' +
       '<label class="f" data-help="bpm">Tempo in BPM (Schläge pro Minute)</label><div class="row"><div class="numbox"><button class="btn icon" data-act="bpm-step" data-v="-1" data-help="bpm-step">−</button>' +
-      '<input type="number" id="bpm" min="40" max="240" step="0.1" value="' + s.bpm + '" inputmode="decimal" data-help="bpm">' +
+      '<input type="number" id="bpm" min="40" max="240" step="0.01" value="' + s.bpm + '" inputmode="decimal" data-help="bpm">' +
       '<button class="btn icon" data-act="bpm-step" data-v="1" data-help="bpm-step">＋</button></div>' +
       '<button class="btn" data-act="tap-tempo" id="tapTempo" data-help="tap-tempo">Im Takt tippen</button>' +
       (s.beat ? '<button class="btn" data-act="bpm-detect" data-help="bpm-detect"' + (T.analyzing ? ' disabled' : '') + '>Erkennen</button>' : '') + '</div>';
@@ -2809,7 +2927,9 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
     }
     h += '</div><div class="card"><h3>Wo ist die „Eins“?</h3>' +
       '<p class="muted">Damit das Raster zum Beat passt, muss die App wissen, wo Takt 1 beginnt. Spiel den Beat ab und tippe beim ersten starken Schlag auf <b>Takt 1 = jetzt</b>. Danach mit Metronom prüfen und bei Bedarf verschieben.</p>' +
-      '<div class="row"><button class="btn pri" data-act="downbeat-now" data-help="downbeat-now">Takt 1 = jetzt</button>' +
+      '<div class="row"><button class="btn pri" data-act="calib" data-v="one">🔍 Mit Lupe genau setzen</button><button class="btn" data-act="calib" data-v="later">🔍 Tempo exakt prüfen</button></div>' +
+      '<p class="muted small">Oder grob beim Hören:</p>' +
+      '<div class="row"><button class="btn" data-act="downbeat-now" data-help="downbeat-now">Takt 1 = jetzt</button>' +
       '<div class="numbox"><input type="number" id="offset" step="1" value="' + Math.round(s.offsetMs || 0) + '" inputmode="numeric" data-help="offset"><span class="muted" style="align-self:center">ms</span></div></div>' +
       '<div class="row" style="margin-top:8px">' +
       '<button class="btn sm" data-act="offset-step" data-v="-10" data-help="offset-step">10 ms früher</button><button class="btn sm" data-act="offset-step" data-v="10" data-help="offset-step">10 ms später</button>' +
@@ -2831,7 +2951,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
       '<input type="range" id="metroVol" min="0" max="1" step="0.05" value="' + S.settings.metroVol + '" data-help="metro-vol">' +
       '<label class="f" style="margin-top:8px" data-help="flow-vol">Lautstärke Flow-Klick</label>' +
       '<input type="range" id="flowVol" min="0" max="1" step="0.05" value="' + S.settings.flowVol + '" data-help="flow-vol">' +
-      '<div style="margin-top:10px">' + beatVolSeg() + '</div>' +
+      '<div style="margin-top:10px">' + beatVolSeg() + '</div>' + clickAdjHtml() +
       '<hr class="sep"><label class="f" data-help="cue-flag">Startpunkt: ' + esc(cueLabel()) + '</label><div class="row">' +
       '<button class="btn sm" data-act="cue-set">⚑ Startpunkt = hier</button>' + (hasCue() ? '<button class="btn sm" data-act="cue-go">Zum Startpunkt</button><button class="btn sm danger" data-act="cue-clear">Entfernen</button>' : '') +
       '<button class="toggle' + (S.settings.playFromCue ? ' on' : '') + '" data-act="play-from-cue-toggle" data-help="play-from-cue">▶ startet am Startpunkt</button>' +
@@ -2932,7 +3052,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
   function loadBeatForSong(song) {
     tPause();
     if (T.url) { URL.revokeObjectURL(T.url); T.url = null; }
-    T.hasBeat = false; T.peaks = null; T.duration = 0; T.vPos = 0; T.loop = null; T.loopFrom = T.loopTo = T.loopPendingA = -1; P = null;
+    T.hasBeat = false; T.peaks = null; T.env = null; T.duration = 0; T.vPos = 0; resetAnchor(); T.loop = null; T.loopFrom = T.loopTo = T.loopPendingA = -1; P = null;
     audioEl.removeAttribute('src');
     try { audioEl.load(); } catch (e) {}
     if (!song.beat) { waveCache.key = ''; if (S.view === 'beat') renderBeat(); return Promise.resolve(); }
@@ -2940,6 +3060,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
       if (!rec || !rec.blob || S.cur !== song) return;
       attachBlob(rec.blob);
       if (rec.peaks) T.peaks = rec.peaks instanceof Float32Array ? rec.peaks : new Float32Array(rec.peaks);
+      if (rec.env) { T.env = rec.env; T.envMedian = C.onsetMedian(rec.env); }
       if (rec.duration) T.duration = rec.duration;
       waveCache.key = '';
       if (S.view === 'beat') renderBeat();
@@ -2992,6 +3113,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
         for (var i = 0; i < ch0.length; i++) mono[i] = (ch0[i] + ch1[i]) * 0.5;
       }
       var pk = C.peaks(mono, 1200);
+      var env = C.envelope(mono, buf.sampleRate, 200);
       var start = Math.floor(Math.min(buf.duration * 0.1, 20) * buf.sampleRate);
       var seg = mono.subarray(start, Math.min(mono.length, start + 75 * buf.sampleRate));
       var det = C.detectBpm(seg, buf.sampleRate);
@@ -3001,10 +3123,11 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
         det.offset = off;
       }
       return Store.getAudio(song.id).then(function (rec) {
-        if (rec) { rec.peaks = Array.from(pk); rec.duration = buf.duration; rec.detect = det; return Store.putAudio(song.id, rec); }
+        if (rec) { rec.peaks = Array.from(pk); rec.env = env; rec.duration = buf.duration; rec.detect = det; return Store.putAudio(song.id, rec); }
       }).then(function () {
         T.analyzing = false;
-        if (S.cur === song) { T.peaks = pk; T.duration = buf.duration; waveCache.key = ''; }
+        if (S.cur === song) { T.peaks = pk; T.env = env; T.envMedian = C.onsetMedian(env); T.duration = buf.duration; waveCache.key = ''; }
+        if (CL && S.cur === song) renderCalib();
         if (det) {
           song.beatInfo = { bpm: det.bpm, offset: det.offset, candidates: det.candidates, confidence: det.confidence };
           if (applySuggestion && !song.bpmSet) {
@@ -3039,7 +3162,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
   function setBpm(v) {
     if (!S.cur) return;
     v = clamp(Number(v) || 90, 40, 240);
-    S.cur.bpm = Math.round(v * 10) / 10;
+    S.cur.bpm = Math.round(v * 100) / 100;
     S.cur.bpmSet = true;
     touch(S.cur, { noRev: true });
     var inp = $('#bpm'); if (inp && document.activeElement !== inp) inp.value = S.cur.bpm;
@@ -3056,6 +3179,137 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
     recalcLoop();
     waveCache.key = '';
     drawWave();
+  }
+
+  // ================================================================ Lupe: Takt 1 und Tempo mit dem Finger genau setzen
+  var CL = null;   // { mode: 'one'|'later', span, center, bar, magnet, prevMetro, drag }
+  function laterBarMax() {
+    var dur = tDuration(), bs = songBarSec(), off = songOffset(), n = 9;
+    while (off + (n + 8 - 1) * bs < dur - bs) n += 8;
+    return n;
+  }
+  function calibLineT() { return CL.mode === 'one' ? songOffset() : songOffset() + (CL.bar - 1) * songBarSec(); }
+  function openCalib(mode) {
+    if (!S.cur || !T.hasBeat) { toast('Erst einen Beat laden.'); return; }
+    closeSheet();
+    if (!CL) CL = { span: 2, magnet: true, prevMetro: S.settings.metronome };
+    CL.mode = mode;
+    if (mode === 'later') CL.bar = Math.min(CL.bar || laterBarMax(), laterBarMax());
+    CL.center = calibLineT();
+    tPause();
+    $('#calib').classList.remove('hidden');
+    renderCalib();
+    if (!T.env) {   // Beats aus älteren Versionen: feine Wellenform nachberechnen
+      var song = S.cur;
+      Store.getAudio(song.id).then(function (rec) { if (rec && rec.blob) analyzeBeat(song, rec.blob, false); });
+    }
+  }
+  function closeCalib() {
+    tPause();
+    if (CL) { S.settings.metronome = CL.prevMetro; saveSettings(); }
+    CL = null;
+    $('#calib').classList.add('hidden');
+    $('#calib').innerHTML = '';
+    if (S.view === 'beat') renderBeat();
+    renderMini();
+  }
+  function renderCalib() {
+    if (!CL) return;
+    var one = CL.mode === 'one';
+    $('#calib').innerHTML = '<div class="cbar"><b class="grow">🔍 ' + (one ? 'Schritt 1: Takt 1 genau setzen' : 'Schritt 2: Tempo exakt prüfen') + '</b>' +
+      '<button class="btn sm pri" data-act="calib-close">Fertig</button></div>' +
+      '<p class="cinfo">' + (one
+        ? 'Zieh die <b class="cl-red">rote Linie</b> mit dem Finger genau auf den ersten Kick (die „Eins“). Die dünnen Linien sind die folgenden Schläge – liegen sie auf Ausschlägen, passt alles.'
+        : 'Hier siehst du Takt ' + CL.bar + '. Zieh die <b class="cl-red">rote Linie</b> auf den Kick am Anfang dieses Takts. Aus dem Abstand zu Takt 1 berechnet die App das Tempo exakt – so läuft der Klick über den ganzen Song synchron.') + '</p>' +
+      '<div class="cwrap"><canvas id="calibCanvas"></canvas>' + (T.env ? '' : '<div class="cload">Feine Wellenform wird berechnet …</div>') + '</div>' +
+      '<div class="row nowrap" style="margin-top:8px"><button class="btn sm icon" data-act="calib-pan" data-v="-1" aria-label="Ausschnitt nach links">◀</button>' +
+      '<div class="seg">' + [0.5, 1, 2, 4].map(function (z) {
+        return '<button data-act="calib-zoom" data-v="' + z + '" class="' + (CL.span === z ? 'on' : '') + '">' + String(z).replace('.', ',') + ' s</button>';
+      }).join('') + '</div><button class="btn sm icon" data-act="calib-pan" data-v="1" aria-label="Ausschnitt nach rechts">▶</button></div>' +
+      '<div class="row" style="margin-top:8px">' + tg2('calib-magnet', CL.magnet, '🧲 Magnet', 'calib-magnet') +
+      '<button class="btn sm" data-act="calib-center">Zur roten Linie</button></div>' +
+      '<div class="kv cvals"><span>Takt 1 beginnt bei</span><b id="clOff"></b><span>Tempo</span><b id="clBpm"></b></div>' +
+      '<div class="row" style="margin-top:10px"><button class="btn pri" id="clPlay" data-act="calib-play">' + (T.playing ? '❚❚ Stopp' : '▶ Probehören mit Klick') + '</button>' +
+      (one ? '<button class="btn" data-act="calib-next">Weiter: Tempo prüfen →</button>'
+        : '<button class="btn" data-act="calib-back">← Takt 1</button><div class="numbox"><button class="btn sm icon" data-act="calib-bar" data-v="-8" aria-label="Früherer Takt">−</button>' +
+          '<span class="cbarno">Takt ' + CL.bar + '</span><button class="btn sm icon" data-act="calib-bar" data-v="8" aria-label="Späterer Takt">＋</button></div>') + '</div>';
+    setupCalibCanvas();
+    drawCalib();
+  }
+  function calibWindow() { return { a: CL.center - CL.span / 2, b: CL.center + CL.span / 2 }; }
+  function drawCalib() {
+    var cv = $('#calibCanvas');
+    if (!cv || !CL) return;
+    var dpr = window.devicePixelRatio || 1, W = Math.round(cv.clientWidth * dpr), H = Math.round(cv.clientHeight * dpr);
+    if (!W || !H) return;
+    if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+    var g = cv.getContext('2d'), w = calibWindow(), span = w.b - w.a;
+    var css = getComputedStyle(document.documentElement);
+    var col = function (n) { return css.getPropertyValue(n).trim(); };
+    var X = function (t) { return (t - w.a) / span * W; };
+    g.fillStyle = col('--bg3'); g.fillRect(0, 0, W, H);
+    if (T.env) {
+      g.fillStyle = col('--fg2');
+      var mid = H * 0.55;
+      for (var x = 0; x < W; x++) {
+        var f0 = Math.floor((w.a + x / W * span) * 200), f1 = Math.max(f0 + 1, Math.floor((w.a + (x + 1) / W * span) * 200));
+        var m = 0;
+        for (var f = Math.max(0, f0); f < f1 && f < T.env.length; f++) if (T.env[f] > m) m = T.env[f];
+        var hh = m / 255 * H * 0.42;
+        g.fillRect(x, mid - hh, 1, Math.max(1, hh * 2));
+      }
+    }
+    var beat = songBarSec() / 4, off = songOffset();
+    var n0 = Math.ceil((w.a - off) / beat), n1 = Math.floor((w.b - off) / beat);
+    g.font = (11 * dpr) + 'px sans-serif';
+    for (var n = n0; n <= n1; n++) {
+      var tx = X(off + n * beat), isBar = n % 4 === 0;
+      g.fillStyle = isBar ? col('--acc2') : col('--line2');
+      g.fillRect(Math.round(tx), 0, isBar ? 2 * dpr : dpr, H);
+      if (isBar && n >= 0) g.fillText('Takt ' + (n / 4 + 1), tx + 4 * dpr, 13 * dpr);
+    }
+    var lx = X(calibLineT());
+    g.fillStyle = col('--acc');
+    g.fillRect(Math.round(lx - dpr), 0, 3 * dpr, H);
+    g.beginPath(); g.arc(lx, H - 15 * dpr, 11 * dpr, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#fff'; g.textAlign = 'center'; g.font = 'bold ' + (12 * dpr) + 'px sans-serif';
+    g.fillText('↔', lx, H - 11 * dpr); g.textAlign = 'left';
+    if (T.playing) {
+      var px = X(tPos());
+      if (px >= 0 && px <= W) { g.fillStyle = col('--now'); g.fillRect(px, 0, 2 * dpr, H); }
+    }
+    var o = $('#clOff'); if (o) o.textContent = Math.round(off * 1000) + ' ms';
+    var b = $('#clBpm'); if (b) b.textContent = Number(S.cur.bpm).toFixed(2) + ' BPM';
+  }
+  function setupCalibCanvas() {
+    var cv = $('#calibCanvas');
+    if (!cv) return;
+    var tAt = function (e) {
+      var r = cv.getBoundingClientRect(), w = calibWindow();
+      return w.a + clamp((e.clientX - r.left) / r.width, 0, 1) * (w.b - w.a);
+    };
+    cv.addEventListener('pointerdown', function (e) {
+      e.preventDefault();
+      try { cv.setPointerCapture(e.pointerId); } catch (x) {}
+      CL.drag = true;
+      moveCalibLine(tAt(e), false);
+    });
+    cv.addEventListener('pointermove', function (e) { if (CL && CL.drag) moveCalibLine(tAt(e), false); });
+    cv.addEventListener('pointerup', function (e) { if (!CL || !CL.drag) return; CL.drag = false; moveCalibLine(tAt(e), CL.magnet); vib(6); });
+    cv.addEventListener('pointercancel', function () { if (CL) CL.drag = false; });
+  }
+  function moveCalibLine(t, snap) {
+    if (snap && T.env) {
+      var win = Math.max(0.03, CL.span * 0.04);
+      var hit = C.snapOnset(T.env, 200, t, win, win);
+      if (hit && hit.strength > Math.max(6, T.envMedian * 2)) t = hit.t;
+    }
+    if (CL.mode === 'one') setOffset(Math.max(0, t) * 1000);
+    else {
+      var bpm = C.bpmFromTwoPoints(songOffset(), t, CL.bar);
+      if (bpm && bpm > 40 && bpm < 240) setBpm(bpm);
+    }
+    drawCalib();
   }
 
   // ================================================================ Tap-Aufnahme
@@ -3635,10 +3889,37 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
       Store.getAudio(S.cur.id).then(function (rec) { if (rec && rec.blob) { S.cur.bpmSet = false; analyzeBeat(S.cur, rec.blob, true); } });
     },
     'tap-tempo': tapTempo,
+    'calib': function (el) { openCalib(el.dataset.v); },
+    'calib-close': closeCalib,
+    'calib-pan': function (el) { CL.center += Number(el.dataset.v) * CL.span / 2; drawCalib(); },
+    'calib-zoom': function (el) { CL.span = Number(el.dataset.v); CL.center = calibLineT(); renderCalib(); },
+    'calib-center': function () { CL.center = calibLineT(); drawCalib(); },
+    'calib-magnet': function () { CL.magnet = !CL.magnet; renderCalib(); },
+    'calib-next': function () { tPause(); CL.mode = 'later'; CL.bar = Math.min(CL.bar || laterBarMax(), laterBarMax()); CL.center = calibLineT(); renderCalib(); },
+    'calib-back': function () { tPause(); CL.mode = 'one'; CL.center = calibLineT(); renderCalib(); },
+    'calib-bar': function (el) { tPause(); CL.bar = clamp(CL.bar + Number(el.dataset.v), 9, laterBarMax()); CL.center = calibLineT(); renderCalib(); },
+    'calib-play': function () {
+      if (T.playing) { tPause(); renderCalib(); return; }
+      S.settings.metronome = true; actx();
+      tPlay(Math.max(0, calibLineT() - (CL.mode === 'one' ? 1.2 : 2 * songBarSec())));
+      renderCalib();
+    },
+    'click-adj': function (el) {
+      S.settings.clickAdjMs = clamp((S.settings.clickAdjMs || 0) + Number(el.dataset.v), -300, 300); saveSettings();
+      rerenderSheet(); if (S.view === 'beat') renderBeat();
+      toast('Klick-Ausgleich: ' + (S.settings.clickAdjMs > 0 ? '+' : '') + S.settings.clickAdjMs + ' ms');
+    },
+    'auto-latency-toggle': function () { S.settings.autoLatency = !S.settings.autoLatency; saveSettings(); rerenderSheet(); if (S.view === 'beat') renderBeat(); },
     'downbeat-now': function () {
-      var t = tPos();
-      setOffset(t * 1000);
-      toast('Takt 1 = ' + fmtTime(t) + ' (' + Math.round(t * 1000) + ' ms)');
+      var t = tPos() - Math.max(0, clickShift());
+      var hit = T.env ? C.snapOnset(T.env, 200, t, 0.25, 0.08) : null;
+      if (hit && hit.strength > Math.max(8, T.envMedian * 3)) {
+        setOffset(hit.t * 1000);
+        toast('Takt 1 auf den Schlag eingerastet: ' + Math.round(hit.t * 1000) + ' ms (getippt: ' + Math.round(t * 1000) + ')');
+      } else {
+        setOffset(t * 1000);
+        toast('Takt 1 = ' + Math.round(t * 1000) + ' ms – mit der Lupe kannst du es genau setzen');
+      }
     },
     'offset-step': function (el) { setOffset((S.cur.offsetMs || 0) + Number(el.dataset.v)); },
     'offset-beat': function (el) { setOffset((S.cur.offsetMs || 0) + Number(el.dataset.v) * songBarSec() * 250); },
@@ -3876,8 +4157,22 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
     'tap-tempo': { t: 'Im Takt tippen', d: 'Tippe mindestens 4-mal im Takt des Beats auf diesen Knopf – die App berechnet daraus das Tempo.' },
     'bpm-detect': { t: 'Tempo erkennen', d: 'Analysiert den Beat erneut und schlägt ein Tempo vor.' },
     'bpm-cand': { t: 'Erkanntes Tempo', d: 'Vorschlag aus der Analyse. Oft passt auch das Doppelte oder die Hälfte – nimm den Wert, bei dem das Metronom zum Beat passt.' },
-    'downbeat-now': { t: 'Takt 1 = jetzt', d: 'Spiel den Beat ab und tippe genau beim ersten starken Schlag (der „Eins“) hierauf. Ab dieser Stelle zählt die App die Takte.' },
-    'offset': { t: 'Beginn von Takt 1', d: 'Wo im Beat Takt 1 beginnt, in Millisekunden. Normalerweise setzt du das mit „Takt 1 = jetzt“ und justierst fein nach.' },
+    'downbeat-now': { t: 'Takt 1 = jetzt', d: 'Spiel den Beat ab und tippe beim ersten starken Schlag (der „Eins“) hierauf. Die App rastet automatisch auf den nächsten Kick ein – deine Reaktionszeit spielt so keine Rolle. Genauer geht es mit der Lupe.' },
+    'calib-one': { t: 'Lupe: Takt 1 genau setzen', d: 'Zeigt den Beat stark vergrößert. Du ziehst die rote Linie mit dem Finger auf den ersten Kick – auf wenige Millisekunden genau.' },
+    'calib-later': { t: 'Tempo exakt prüfen', d: 'Zeigt einen späteren Takt in der Lupe. Liegt die rote Linie dort nicht auf dem Kick, ziehst du sie hin – daraus berechnet die App das Tempo auf zwei Nachkommastellen. Dann läuft der Klick über den ganzen Song synchron.' },
+    'calib-close': { t: 'Fertig', d: 'Schließt die Lupe. Takt 1 und Tempo sind bereits gespeichert.' },
+    'calib-pan': { t: 'Ausschnitt verschieben', d: 'Schiebt den sichtbaren Ausschnitt um eine halbe Breite nach links oder rechts.' },
+    'calib-zoom': { t: 'Zoom', d: 'Wie viele Sekunden zu sehen sind. 0,5 s = sehr genau, 4 s = guter Überblick.' },
+    'calib-center': { t: 'Zur roten Linie', d: 'Holt die rote Linie in die Mitte des Ausschnitts.' },
+    'calib-magnet': { t: 'Magnet', d: 'Beim Loslassen rastet die Linie auf den nächsten deutlichen Schlag (Kick/Snare) ein. Ausschalten, wenn du sie frei setzen willst.' },
+    'calib-play': { t: 'Probehören', d: 'Spielt den Beat kurz vor der roten Linie mit Metronom-Klick ab. So hörst du sofort, ob Klick und Beat zusammenpassen.' },
+    'calib-next': { t: 'Weiter: Tempo prüfen', d: 'Zweiter Schritt: Einen späteren Takt ausrichten, damit das Tempo exakt stimmt.' },
+    'calib-back': { t: 'Zurück zu Takt 1', d: 'Zurück zum ersten Schritt.' },
+    'calib-bar': { t: 'Anderer Takt', d: 'Wählt einen früheren oder späteren Takt zum Ausrichten. Je weiter hinten, desto genauer wird das Tempo.' },
+    '#calibCanvas': { t: 'Vergrößerte Wellenform', d: 'Die Ausschläge sind die Schläge im Beat. Tippe oder zieh irgendwo, um die rote Linie dorthin zu setzen. Orange Linien = Taktanfänge, dünne = Schläge.' },
+    'click-adj': { t: 'Klick-Ausgleich', d: 'Verschiebt nur den hörbaren Klick, nicht das Raster. Hilft, wenn dein Gerät (oder Bluetooth) den Klick verzögert ausgibt.' },
+    'auto-latency': { t: 'Gerät automatisch', d: 'Gleicht die vom Browser gemeldete Audio-Verzögerung automatisch aus.' },
+    'offset': { t: 'Beginn von Takt 1', d: 'Wo im Beat Takt 1 beginnt, in Millisekunden. Dieser Wert bestimmt das Raster und den Klick. Am genauesten setzt du ihn mit der Lupe.' },
     'offset-step': { t: 'Feinjustieren', d: 'Verschiebt den Beginn von Takt 1 um 10 ms. Nutze das, wenn das Metronom leicht vor oder hinter dem Beat klickt.' },
     'offset-beat': { t: 'Um einen Schlag verschieben', d: 'Liegt deine „Eins“ einen Schlag daneben (Metronom betont den falschen Schlag), verschiebst du sie hiermit.' },
     'offset-suggest': { t: 'Erkannten Wert nehmen', d: 'Übernimmt die Stelle des ersten Schlags, die die Analyse gefunden hat.' },
@@ -4052,7 +4347,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
     if (e.button > 0) return;
     if (G) endGesture();
     var t = e.target;
-    if (!t.closest || t.closest('input, textarea, select, #intro')) return;
+    if (!t.closest || t.closest('input, textarea, select, #intro, #calibCanvas')) return;
     var src = dragSource(t);
     var hp = (S.helpMode || src) ? null : findHelp(t);
     if (!src && !hp) return;
@@ -4255,7 +4550,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
     text: { t: 'So funktioniert „Text“', items: ['Schreib oder kopiere deinen Text hier rein. Jede Zeile = ein Takt.', 'Die Zahl links zählt die Silben der Zeile.', '[Hook] / [Part 1] als eigene Zeile = Überschrift · „/“ zwischen Wörtern = Atempause · „-“ allein = Pausentakt.', 'Fertig? Unten auf „Flow“ wechseln.'] },
     'flow-view': { t: 'So liest du den Flow', items: ['Gleiche Farbe = gleicher Reimklang. „Reim A/B“ zeigt, welche Zeilenenden sich reimen.', 'Unter jeder Zeile liegt das Raster: 4 Schläge (1 2 3 4), dazwischen „e + a“. Die Silben in den Kästchen sind dein Flow. Verschieben: Silbe gedrückt halten und ziehen.', 'Was angezeigt wird, stellst du unter „Anzeige“ ein.', 'Üben: ⋯ an einer Zeile → „Flow dieser Zeile üben“ – der Flow-Klick tickt dir jede Silbe vor.', 'Zum Ändern oben auf „Bearbeiten“ tippen.'] },
     'flow-edit': { t: 'So setzt du Silben in den Takt', items: ['Silbe kurz gedrückt halten, bis sie sich anhebt – dann auf das Kästchen ziehen, auf dem du sie rappst. Loslassen = fertig.', 'Schneller für den Anfang: ⋯ an der Zeile → „Nacheinander setzen“, danach einzelne Silben zurechtziehen.', 'Gestrichelte Silben stehen noch nicht im Raster. Unten „Hierhin = raus“ nimmt eine Silbe wieder heraus.', 'Weitere Werkzeuge: Akzent (betonte Silben), Marker (eigene Farben), Atem (Atempausen).'] },
-    beat: { t: 'So bringst du den Beat ins Raster', items: ['Lade deinen Beat – das Tempo wird automatisch erkannt.', 'Spiel ihn ab und tippe beim ersten starken Schlag auf „Takt 1 = jetzt“.', 'Schalte den Metronom-Klick ein: passt er zum Beat, stimmt alles. Sonst „10 ms früher/später“ oder „1 Schlag früher/später“.', 'Im Flow siehst du dann beim Abspielen, wo du gerade bist.'] }
+    beat: { t: 'So bringst du den Beat ins Raster', items: ['Lade deinen Beat – das Tempo wird automatisch erkannt (bei „Erkannt“ stehen weitere Vorschläge).', '„🔍 Mit Lupe genau setzen“: die rote Linie mit dem Finger auf den ersten Kick ziehen – der Magnet rastet ein.', '„Weiter: Tempo prüfen“: dasselbe an einem späteren Takt – dann stimmt das Tempo auf zwei Nachkommastellen und der Klick läuft über den ganzen Song synchron.', 'Liegt der Klick trotzdem hörbar daneben (z. B. Bluetooth), unten den Klick-Ausgleich nutzen.'] }
   };
   function pageTip(key) {
     if (!S.settings.tipsSeen || S.settings.tipsSeen[key] || !TIPS[key]) return '';
@@ -4325,6 +4620,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
     var typing = /^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || '');
     if (e.key === 'Escape') {
       if (helpPop) { hideHelp(); return; }
+      if (CL) { closeCalib(); return; }
       if (!$('#intro').classList.contains('hidden')) { closeIntro(); return; }
       if (S.helpMode) { setHelpMode(false); return; }
       if (!$('#sheet').classList.contains('hidden')) closeSheet();
@@ -4422,7 +4718,8 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
   init();
 
   // Für Tests/Debugging
-  window.SongStudio = { S: S, T: T, actions: actions, openSong: openSong, getAn: getAn, tPos: tPos, tSeek: tSeek, flushSaves: flushSaves };
+  window.SongStudio = { S: S, T: T, actions: actions, openSong: openSong, getAn: getAn, tPos: tPos, tSeek: tSeek, flushSaves: flushSaves,
+    calibState: function () { return CL; }, drawCalib: function () { drawCalib(); } };
 })();
 
 </script>

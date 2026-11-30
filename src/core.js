@@ -775,12 +775,68 @@
     var rounded = Math.round(bpm);
     if (Math.abs(bpm - rounded) < 0.35) bpm = rounded; else bpm = Math.round(bpm * 10) / 10;
     var cands = [bpm];
-    [bpm * 2, bpm / 2].forEach(function (c) { if (c >= 50 && c <= 220) cands.push(Math.round(c * 10) / 10); });
+    // Häufige Verwechslungen: doppelt/halb und 4:3 bzw. 3:4 (Triolen-Gefühl, z. B. 101 statt 76)
+    [bpm * 2, bpm / 2, bpm * 0.75, bpm * 1.5].forEach(function (c) {
+      var r = Math.abs(c - Math.round(c)) < 0.35 ? Math.round(c) : Math.round(c * 10) / 10;
+      if (r >= 55 && r <= 210 && cands.indexOf(r) < 0) cands.push(r);
+    });
     var meanAc = 0, cntAc = 0;
     for (var z = minLag; z <= maxLag; z++) { meanAc += ac[z]; cntAc++; }
     meanAc /= cntAc || 1;
     var confidence = Math.max(0, Math.min(1, (ac[best] / (meanAc || 1) - 1) / 3));
     return { bpm: bpm, offset: top.phase / realFps, candidates: cands, confidence: confidence };
+  }
+
+  /**
+   * Fein aufgelöste Hüllkurve (Spitzenwert je Frame, 0–255) für die Lupe und das Einrasten auf Schläge.
+   * fps = Frames pro Sekunde (Standard 200 → 5 ms).
+   */
+  function envelope(samples, sampleRate, fps) {
+    fps = fps || 200;
+    var hop = sampleRate / fps, n = Math.floor(samples.length / hop);
+    var out = new Array(n), mx = 1e-9, raw = new Float32Array(n);
+    for (var f = 0; f < n; f++) {
+      var a = Math.floor(f * hop), b = Math.floor((f + 1) * hop), m = 0;
+      for (var i = a; i < b; i++) { var v = samples[i]; if (v < 0) v = -v; if (v > m) m = v; }
+      raw[f] = m; if (m > mx) mx = m;
+    }
+    for (var g = 0; g < n; g++) out[g] = Math.round(Math.sqrt(raw[g] / mx) * 255);
+    return out;
+  }
+
+  /** Einsatzstärke je Frame: Anstieg gegenüber den drei Frames davor. */
+  function onsetAt(env, f) {
+    if (f < 1 || f >= env.length) return 0;
+    var prev = Math.max(env[f - 1] || 0, (env[f - 2] || 0) * 0.9, (env[f - 3] || 0) * 0.8);
+    return Math.max(0, env[f] - prev);
+  }
+
+  /**
+   * Sucht im Fenster [t-before, t+after] den stärksten Einsatz (Kick/Snare-Anschlag).
+   * Rückgabe { t, strength } oder null.
+   */
+  function snapOnset(env, fps, t, before, after) {
+    if (!env || !env.length) return null;
+    var a = Math.max(1, Math.floor((t - before) * fps)), b = Math.min(env.length - 1, Math.ceil((t + after) * fps));
+    var best = -1, bestF = -1;
+    for (var f = a; f <= b; f++) { var o = onsetAt(env, f); if (o > best) { best = o; bestF = f; } }
+    if (bestF < 0 || best <= 0) return null;
+    // Anschlag beginnt kurz vor dem Spitzen-Frame: auf den Anfang des steilsten Anstiegs legen
+    return { t: (bestF - 0.5) / fps, strength: best };
+  }
+
+  /** Typische Einsatzstärke (Median) zum Einschätzen, ob ein gefundener Einsatz deutlich ist. */
+  function onsetMedian(env) {
+    var vals = [];
+    for (var f = 1; f < env.length; f += 3) vals.push(onsetAt(env, f));
+    vals.sort(function (x, y) { return x - y; });
+    return vals.length ? vals[Math.floor(vals.length * 0.5)] : 0;
+  }
+
+  /** Tempo aus zwei Punkten: Beginn Takt 1 und Beginn Takt n (4/4). */
+  function bpmFromTwoPoints(t1, tn, n) {
+    if (n <= 1 || tn <= t1) return null;
+    return (n - 1) * 4 * 60 / (tn - t1);
   }
 
   /** Peaks (min/max je Abschnitt) für die Wellenform-Anzeige. */
@@ -833,7 +889,8 @@
     cellTicks: cellTicks, tickToCell: tickToCell, cellToTick: cellToTick, snapTick: snapTick,
     autoPlace: autoPlace, barsOf: barsOf, timeline: timeline, barSeconds: barSeconds, locate: locate,
     reconcile: reconcile, stats: stats, detectBpm: detectBpm, peaks: peaks, tapTempo: tapTempo,
-    countLabel: countLabel
+    countLabel: countLabel, envelope: envelope, onsetAt: onsetAt, snapOnset: snapOnset, onsetMedian: onsetMedian,
+    bpmFromTwoPoints: bpmFromTwoPoints
   };
   root.SongCore = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
