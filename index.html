@@ -2532,12 +2532,12 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
   function clickAdjHtml() {
     var v = S.settings.clickAdjMs || 0;
     var auto = T.ctx ? Math.round((T.ctx.outputLatency || T.ctx.baseLatency || 0) * 1000) : 0;
-    return '<label class="f" style="margin-top:12px" data-help="click-adj">Klick zu früh oder zu spät?</label><div class="row">' +
+    return '<label class="f" style="margin-top:12px" data-help="click-adj">Klick-Ausgleich (nur bei verlangsamter Wiedergabe)</label><div class="row">' +
       '<button class="btn sm" data-act="click-adj" data-v="-10">10 ms früher</button>' +
       '<b class="adjval">' + (v > 0 ? '+' : '') + v + ' ms</b>' +
       '<button class="btn sm" data-act="click-adj" data-v="10">10 ms später</button>' +
       tg2('auto-latency-toggle', S.settings.autoLatency, 'Gerät automatisch' + (auto ? ' (' + auto + ' ms)' : ''), 'auto-latency') + '</div>' +
-      '<p class="muted small">Nur falls der Klick beim Abspielen hörbar neben dem Beat liegt (z. B. mit Bluetooth-Kopfhörern). Das Raster bleibt dabei, wo es ist.</p>';
+      '<p class="muted small">Bei 100 % Tempo laufen Beat und Klick über dieselbe Audio-Uhr und sind immer synchron – hier musst du nichts einstellen. Der Ausgleich gilt nur für verlangsamte Wiedergabe.</p>';
   }
   function klickHtml() {
     var st = S.settings;
@@ -2645,7 +2645,9 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
     hasBeat: false, url: null, ctx: null, playing: false, vStart: 0, vPos: 0, rate: 1,
     lastBeat: -1e9, loop: null, loopFrom: -1, loopTo: -1, loopPendingA: -1, loopCount: 0, peaks: null, duration: 0,
     waveImg: null, analyzing: false, flowIdx: 0, flowKey: '', flowTicks: 0, beatGain: null,
-    anchor: null, startReal: -1, env: null, envMedian: 0
+    anchor: null, startReal: -1, env: null, envMedian: 0,
+    buf: null, engine: 'media', bsrc: null, bGain: null, bStartCtx: 0, bStartPos: 0, bPos: 0, bLoop: false, bToken: 0,
+    schedRaw: 0, lastIter: 0, clickLog: []
   };
   var P = null;   // Übe-Modus: { line, autoUp }
   function actx() {
@@ -2676,19 +2678,116 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
   function resetAnchor() { T.anchor = null; T.startReal = -1; }
   /** Verzögerung (s), um die Klicks früher geplant werden müssen, damit sie mit dem Beat zusammenfallen. */
   function clickShift() {
+    // Nur für die verlangsamte Wiedergabe über das audio-Element. Läuft der Beat über dieselbe Audio-Uhr
+    // wie die Klicks (bufActive), ist kein Ausgleich nötig.
     var lat = 0;
-    if (T.hasBeat && T.ctx && S.settings.autoLatency) lat = (T.ctx.outputLatency || T.ctx.baseLatency || 0);
+    if (T.hasBeat && T.ctx && S.settings.autoLatency && !T.beatGain) lat = (T.ctx.outputLatency || T.ctx.baseLatency || 0);
     return lat - (S.settings.clickAdjMs || 0) / 1000;
+  }
+  /** Wie lange es dauert, bis ein geplanter Ton hörbar ist (für Tippen auf Gehörtes). */
+  function audioLag() {
+    if (!T.ctx || !T.playing) return 0;
+    if (bufActive()) return (T.ctx.outputLatency || 0) + (T.ctx.baseLatency || 0);
+    return T.hasBeat ? Math.max(0, clickShift()) : 0;
+  }
+
+  // ---------------------------------------------------------------- Beat über die Audio-Uhr (AudioBuffer)
+  /* Bei 100 % Tempo spielt der Beat als AudioBuffer im selben AudioContext wie Metronom und Flow-Klick.
+     Beat und Klicks teilen sich damit Uhr und Ausgabeweg – sie liegen immer exakt übereinander, egal welche
+     Verzögerung Gerät oder Bluetooth haben. Bei anderem Tempo übernimmt das audio-Element (Tonhöhe bleibt). */
+  function bufActive() { return T.hasBeat && T.engine === 'buf'; }
+  function wantBuf() { return !!T.buf && Math.abs(T.rate - 1) < 0.001; }
+  function bufRaw() { return T.bStartPos + (T.ctx.currentTime - T.bStartCtx) * T.rate; }
+  function rawToSong(raw) {
+    if (T.bLoop && T.loop && raw >= T.loop.b) { var L = T.loop.b - T.loop.a; return T.loop.a + ((raw - T.loop.b) % L); }
+    return raw;
+  }
+  function bufStop() {
+    if (!T.bsrc) return;
+    T.bToken++;
+    try { T.bsrc.stop(); } catch (e) {}
+    try { T.bsrc.disconnect(); } catch (e) {}
+    T.bsrc = null;
+  }
+  function bufStart(pos) {
+    var c = actx();
+    bufStop();
+    if (!T.bGain) { T.bGain = c.createGain(); T.bGain.connect(c.destination); }
+    T.bGain.gain.value = Math.max(0, S.settings.beatVol);
+    var src = c.createBufferSource();
+    src.buffer = T.buf;
+    src.playbackRate.value = T.rate;
+    src.connect(T.bGain);
+    var dur = T.buf.duration;
+    pos = clamp(pos, 0, Math.max(0, dur - 0.01));
+    T.bLoop = !!(T.loop && T.loop.b <= dur && pos < T.loop.b);
+    if (T.bLoop) { src.loop = true; src.loopStart = T.loop.a; src.loopEnd = T.loop.b; }
+    var token = ++T.bToken;
+    src.onended = function () {
+      if (token !== T.bToken) return;
+      T.bsrc = null;
+      if (T.playing && T.engine === 'buf') { T.playing = false; T.bPos = 0; renderTransportState(); keepAwake(false); }
+    };
+    var when = c.currentTime + 0.04;   // kurzer Vorlauf: Start und erste Klicks exakt planbar
+    src.start(when, pos);
+    T.bsrc = src; T.bStartCtx = when; T.bStartPos = pos; T.schedRaw = pos - 0.0001; T.lastIter = 0;
+  }
+  /** Rohzeit-Abschnitte [r0, r1) mit Songzeit s0 am Anfang – über Schleifengrenzen hinweg. */
+  function rawSegments(from, to) {
+    if (!T.bLoop || !T.loop) return [{ r0: from, r1: to, s0: from }];
+    var a = T.loop.a, b = T.loop.b, L = b - a, out = [], r = from, guard = 0;
+    while (r < to - 1e-9 && guard++ < 8) {
+      var sNow = r < b ? r : a + ((r - b) % L);
+      var len = Math.min(to - r, b - sNow);
+      if (len <= 1e-9) len = Math.min(to - r, L);
+      out.push({ r0: r, r1: r + len, s0: sNow });
+      r += len;
+    }
+    return out;
+  }
+  function bufTick() {
+    var c = T.ctx, raw = bufRaw();
+    if (T.bLoop && T.loop) {
+      var L = T.loop.b - T.loop.a, iter = raw < T.loop.b ? 0 : Math.floor((raw - T.loop.b) / L) + 1;
+      if (iter > T.lastIter) { T.lastIter = iter; onLoopWrap(); }
+    }
+    var to = raw + 0.15, from = Math.max(T.schedRaw, raw - 0.02);
+    if (to <= from || !S.cur) return;
+    var off = songOffset(), beat = songBarSec() / 4, ev = S.settings.flowClick ? flowEvents() : null;
+    rawSegments(from, to).forEach(function (sg) {
+      var s0 = sg.s0, s1 = sg.s0 + (sg.r1 - sg.r0);
+      var at = function (st) { return Math.max(c.currentTime, T.bStartCtx + (sg.r0 + (st - s0) - T.bStartPos) / T.rate); };
+      if (S.settings.metronome) {
+        for (var n = Math.ceil((s0 - off) / beat - 1e-9); off + n * beat < s1 - 1e-9; n++) {
+          var bt = off + n * beat;
+          if (bt >= 0) click(at(bt), ((n % 4) + 4) % 4 === 0);
+        }
+      }
+      if (ev) {
+        var lo = 0, hi = ev.length;
+        while (lo < hi) { var mid = (lo + hi) >> 1; if (ev[mid].t < s0 - 1e-9) lo = mid + 1; else hi = mid; }
+        for (var i = lo; i < ev.length && ev[i].t < s1 - 1e-9; i++) flowTick(at(ev[i].t), ev[i].accent && S.settings.flowAccent);
+      }
+    });
+    T.schedRaw = to;
+  }
+  function decodeForPlayback(song, blob) {
+    blob.arrayBuffer().then(decode).then(function (buf) {
+      if (S.cur === song && T.hasBeat && !T.buf) T.buf = buf;
+    }).catch(function () {});
   }
   function tPos() {
     if (T.hasBeat) {
-      if (T.playing && T.anchor && T.ctx) return T.anchor.m + (T.ctx.currentTime - T.anchor.c) * T.rate;
+      if (!T.playing) return T.bPos;
+      if (T.engine === 'buf' && T.ctx) return rawToSong(bufRaw());
+      if (T.anchor && T.ctx) return T.anchor.m + (T.ctx.currentTime - T.anchor.c) * T.rate;
       return audioEl.currentTime || 0;
     }
     if (!T.playing || !T.ctx) return T.vPos;
     return T.vPos + (T.ctx.currentTime - T.vStart) * T.rate;
   }
   function tDuration() {
+    if (T.hasBeat && T.buf) return T.buf.duration;
     if (T.hasBeat && isFinite(audioEl.duration)) return audioEl.duration;
     if (!S.cur) return 0;
     return songOffset() + (getAn().tl.total + 1) * songBarSec();
@@ -2699,9 +2798,17 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
     var c = actx();
     if (from !== undefined && from !== null) tSeek(from);
     if (T.hasBeat) {
-      audioEl.playbackRate = T.rate;
-      var p = audioEl.play();
-      if (p && p.catch) p.catch(function (e) { toast('Wiedergabe blockiert: ' + e.message); T.playing = false; renderTransportState(); });
+      if (wantBuf() && c) {
+        T.engine = 'buf';
+        try { audioEl.pause(); } catch (e) {}
+        bufStart(T.bPos);
+      } else {
+        T.engine = 'media';
+        try { audioEl.currentTime = T.bPos; } catch (e) {}
+        audioEl.playbackRate = T.rate;
+        var p = audioEl.play();
+        if (p && p.catch) p.catch(function (e) { toast('Wiedergabe blockiert: ' + e.message); T.playing = false; renderTransportState(); });
+      }
     } else {
       if (!c) { toast('Audio wird von diesem Browser nicht unterstützt'); return; }
       T.vStart = c.currentTime;
@@ -2719,7 +2826,12 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
   }
   function tPause() {
     if (!T.playing) return;
-    if (T.hasBeat) { T.anchor = null; audioEl.pause(); }
+    if (T.hasBeat) {
+      var pp = tPos();
+      if (T.engine === 'buf') bufStop(); else { T.anchor = null; audioEl.pause(); }
+      T.bPos = pp;
+      try { audioEl.currentTime = pp; } catch (e) {}
+    }
     else T.vPos = tPos();
     T.playing = false;
     renderTransportState();
@@ -2728,7 +2840,11 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
   function tToggle(from) { if (T.playing) tPause(); else tPlay(from); }
   function tSeek(t) {
     t = clamp(t, 0, Math.max(0, tDuration() - 0.01));
-    if (T.hasBeat) { audioEl.currentTime = t; resetAnchor(); }
+    if (T.hasBeat) {
+      T.bPos = t;
+      if (T.playing && T.engine === 'buf') bufStart(t);
+      else { try { audioEl.currentTime = t; } catch (e) {} resetAnchor(); }
+    }
     else { T.vPos = t; if (T.ctx) T.vStart = T.ctx.currentTime; }
     T.lastBeat = beatIndexAt(t) - 1;
     resetFlowIdx(t);
@@ -2737,9 +2853,12 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
   }
   function tSetRate(r) {
     if (T.playing && !T.hasBeat) { T.vPos = tPos(); T.vStart = T.ctx.currentTime; }
+    var restart = T.playing && T.hasBeat, pos = tPos();
+    if (restart) tPause();
     T.rate = r;
     audioEl.playbackRate = r;
     resetAnchor();
+    if (restart) tPlay(pos);
   }
   function lineStartSec(i) { return songOffset() + getAn().tl.starts[i] * songBarSec(); }
   function playFromLine(i) {
@@ -2759,10 +2878,12 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
     T.loopFrom = a; T.loopTo = b; T.loopPendingA = -1;
     if (!quiet) T.loopCount = 0;
     T.loop = { a: lineStartSec(a), b: lineEndSec(b) };
+    if (T.playing && bufActive()) bufStart(tPos());
     if (!quiet) { if (S.view === 'flow') renderFlow(); renderMini(); }
   }
   function clearLoop() {
     T.loopFrom = T.loopTo = -1; T.loop = null; T.loopCount = 0; P = null;
+    if (T.playing && bufActive()) bufStart(tPos());
     if (S.view === 'flow') renderFlow();
     if (S.view === 'beat') renderBeat();
     renderMini();
@@ -2813,6 +2934,8 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
   }
   function applyBeatVol() {
     var v = S.settings.beatVol;
+    if (T.bGain) T.bGain.gain.value = Math.max(0, v);
+    if (bufActive()) return;
     audioEl.muted = v <= 0;
     if (v > 0 && v < 1 && !T.beatGain && T.hasBeat) {
       var c = actx();
@@ -2870,13 +2993,15 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
     o.connect(g); g.connect(c.destination);
     o.start(when); o.stop(when + 0.08);
     T.flowTicks++;
+    T.clickLog.push({ k: 'f', w: when, a: accent }); if (T.clickLog.length > 400) T.clickLog.shift();
   }
 
   audioEl.addEventListener('ended', function () {
+    if (T.engine !== 'media') return;
     if (T.loop) { tSeek(T.loop.a); onLoopWrap(); tPlay(); return; }
     T.playing = false; renderTransportState(); keepAwake(false);
   });
-  audioEl.addEventListener('pause', function () { if (T.hasBeat && T.playing && !audioEl.ended) { T.playing = false; renderTransportState(); } });
+  audioEl.addEventListener('pause', function () { if (T.hasBeat && T.engine === 'media' && T.playing && !audioEl.ended) { T.bPos = audioEl.currentTime; T.playing = false; renderTransportState(); } });
 
   var engineTimer = null, rafId = null;
   function startEngine() {
@@ -2885,6 +3010,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
   }
   function engineTick() {
     if (!T.playing) { clearInterval(engineTimer); engineTimer = null; return; }
+    if (bufActive()) { bufTick(); return; }
     syncAnchor();
     var now = tPos();
     var shift = clickShift();
@@ -2917,6 +3043,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
   }
   function click(when, accent) {
     var c = T.ctx;
+    T.clickLog.push({ k: 'm', w: when, a: accent }); if (T.clickLog.length > 400) T.clickLog.shift();
     var o = c.createOscillator(), g = c.createGain();
     o.type = 'square';
     o.frequency.value = accent ? 1760 : 1175;
@@ -3205,7 +3332,8 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
   function loadBeatForSong(song) {
     tPause();
     if (T.url) { URL.revokeObjectURL(T.url); T.url = null; }
-    T.hasBeat = false; T.peaks = null; T.env = null; T.duration = 0; T.vPos = 0; resetAnchor(); T.loop = null; T.loopFrom = T.loopTo = T.loopPendingA = -1; P = null;
+    T.hasBeat = false; T.peaks = null; T.env = null; T.duration = 0; T.vPos = 0; resetAnchor();
+    bufStop(); T.buf = null; T.engine = 'media'; T.bPos = 0; T.loop = null; T.loopFrom = T.loopTo = T.loopPendingA = -1; P = null;
     audioEl.removeAttribute('src');
     try { audioEl.load(); } catch (e) {}
     if (!song.beat) { waveCache.key = ''; if (S.view === 'beat') renderBeat(); return Promise.resolve(); }
@@ -3218,6 +3346,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
       waveCache.key = '';
       if (S.view === 'beat') renderBeat();
       if (!rec.peaks) analyzeBeat(song, rec.blob, false);
+      else decodeForPlayback(song, rec.blob);
     }).catch(function () {});
   }
   function attachBlob(blob) {
@@ -3240,6 +3369,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
       song.beatInfo = null;
       touch(song, { noRev: true });
       T.peaks = null;
+      tPause(); bufStop(); T.buf = null; T.engine = 'media'; T.bPos = 0;
       attachBlob(file);
       toast('Beat gespeichert – analysiere Tempo…');
       if (S.view === 'beat') renderBeat();
@@ -3279,7 +3409,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
         if (rec) { rec.peaks = Array.from(pk); rec.env = env; rec.duration = buf.duration; rec.detect = det; return Store.putAudio(song.id, rec); }
       }).then(function () {
         T.analyzing = false;
-        if (S.cur === song) { T.peaks = pk; T.env = env; T.envMedian = C.onsetMedian(env); T.duration = buf.duration; waveCache.key = ''; }
+        if (S.cur === song) { T.peaks = pk; T.env = env; T.envMedian = C.onsetMedian(env); T.duration = buf.duration; waveCache.key = ''; if (T.hasBeat) T.buf = buf; }
         if (CL && S.cur === song) renderCalib();
         if (det) {
           song.beatInfo = { bpm: det.bpm, offset: det.offset, candidates: det.candidates, confidence: det.confidence };
@@ -3509,7 +3639,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
     var pad = $('#tapPad');
     if (pad) { pad.classList.add('hit'); setTimeout(function () { pad.classList.remove('hit'); }, 90); }
     var A = getAn(), sub = S.cur.subdivision;
-    var t = tPos() - S.settings.tapOffsetMs / 1000;
+    var t = tPos() - audioLag() - S.settings.tapOffsetMs / 1000;
     var barPos = (t - songOffset()) / songBarSec();
     var rel = (barPos - A.tl.starts[TR.line]) * C.TICKS;
     var step = C.cellTicks(sub), rg = C.lineRange(A.tl.bars[TR.line], sub);
@@ -4067,7 +4197,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
     },
     'auto-latency-toggle': function () { S.settings.autoLatency = !S.settings.autoLatency; saveSettings(); rerenderSheet(); if (S.view === 'beat') renderBeat(); },
     'downbeat-now': function () {
-      var t = tPos() - Math.max(0, clickShift());
+      var t = tPos() - audioLag();
       var hit = T.env ? C.snapOnset(T.env, 200, t, 0.25, 0.08) : null;
       if (hit && hit.strength > Math.max(8, T.envMedian * 3)) {
         setOffset(hit.t * 1000);
@@ -4331,7 +4461,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
     'calib-back': { t: 'Zurück zu Takt 1', d: 'Zurück zum ersten Schritt.' },
     'calib-bar': { t: 'Anderer Takt', d: 'Wählt einen früheren oder späteren Takt zum Ausrichten. Je weiter hinten, desto genauer wird das Tempo.' },
     '#calibCanvas': { t: 'Vergrößerte Wellenform', d: 'Die Ausschläge sind die Schläge im Beat. Tippe oder zieh irgendwo, um die rote Linie dorthin zu setzen. Orange Linien = Taktanfänge, dünne = Schläge.' },
-    'click-adj': { t: 'Klick-Ausgleich', d: 'Verschiebt nur den hörbaren Klick, nicht das Raster. Hilft, wenn dein Gerät (oder Bluetooth) den Klick verzögert ausgibt.' },
+    'click-adj': { t: 'Klick-Ausgleich', d: 'Nur für verlangsamte Wiedergabe (unter 100 %): Verschiebt den hörbaren Klick, nicht das Raster. Bei 100 % sind Beat und Klick immer synchron, weil beide über dieselbe Audio-Uhr laufen.' },
     'auto-latency': { t: 'Gerät automatisch', d: 'Gleicht die vom Browser gemeldete Audio-Verzögerung automatisch aus.' },
     'offset': { t: 'Beginn von Takt 1', d: 'Wo im Beat Takt 1 beginnt, in Millisekunden. Dieser Wert bestimmt das Raster und den Klick. Am genauesten setzt du ihn mit der Lupe.' },
     'offset-step': { t: 'Feinjustieren', d: 'Verschiebt den Beginn von Takt 1 um 10 ms. Nutze das, wenn das Metronom leicht vor oder hinter dem Beat klickt.' },
@@ -4884,7 +5014,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
 
   // Für Tests/Debugging
   window.SongStudio = { S: S, T: T, actions: actions, openSong: openSong, getAn: getAn, tPos: tPos, tSeek: tSeek, flushSaves: flushSaves,
-    calibState: function () { return CL; }, drawCalib: function () { drawCalib(); } };
+    calibState: function () { return CL; }, drawCalib: function () { drawCalib(); }, tSetRate: tSetRate };
 })();
 
 </script>
