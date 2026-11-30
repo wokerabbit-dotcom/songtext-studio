@@ -381,3 +381,17 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
 .toast .btn { background: var(--bg); color: var(--fg); border-color: var(--bg); }
 .sheet-list .ic { flex: none; }
 .sheet-list button > span:not(.ic) { flex: 1; min-width: 0; }
+
+/* ================= Üben, Klick, Startpunkt, Karaoke ================= */
+.sheet-body.compact { max-height: 64vh; }
+.klick-row { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.seg.rates button { min-width: 0; padding: 0 7px; font-size: 13px; }
+.pill.cueflag { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 50%, transparent); }
+.mbtn { width: 46px; }
+.prompter .ks { transition: color .08s, background .08s; border-radius: 6px; }
+.prompter .pl.cur .ks { color: #9aa0ad; }
+.prompter .pl.cur .ks.sung { color: #fff; }
+.prompter .pl.cur .ks.now { color: #111; background: var(--now); box-shadow: 0 0 0 3px var(--now); }
+.prompter .pl.cur .ks.unpl { color: #fff; }
+.sheet.practice .sheet-bg { background: transparent; }
+.sheet.practice .sheet-body { box-shadow: 0 -10px 30px rgba(0,0,0,.45); }

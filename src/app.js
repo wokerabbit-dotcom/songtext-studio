@@ -162,7 +162,8 @@
     layers: { count: true, grid: true, labels: true, rhymes: true, vowels: false, stress: true, breaths: true, markers: [true, true, true, true, true, true] },
     lexicon: {}, lastExport: 0, shiftFollowing: true, wholeWord: false,
     metronome: false, metroVol: 0.6, preroll: true, follow: true, tapOffsetMs: 0,
-    prompterSize: 34, sort: 'updated', demoDone: false, lastSong: null, introDone: false, tipsSeen: {}
+    prompterSize: 34, sort: 'updated', demoDone: false, lastSong: null, introDone: false, tipsSeen: {},
+    flowClick: false, flowVol: 0.7, flowAccent: true, playFromCue: true, beatVol: 1
   };
   var S = {
     songs: [], settings: deep(DEFAULT_SETTINGS), cur: null, view: 'library',
@@ -179,7 +180,7 @@
     var now = Date.now();
     return { id: uid(), title: title || 'Neuer Song', artist: '', tags: [], status: 'idee', bpm: 90, bpmSet: false,
       offsetMs: 0, introBars: 0, subdivision: 16, created: now, updated: now, notes: '', lines: [],
-      trashed: false, beat: null, beatInfo: null, snapAt: 0, dirtySnap: false };
+      trashed: false, beat: null, beatInfo: null, snapAt: 0, dirtySnap: false, cue: null };
   }
   function songText(song) { return song.lines.map(function (l) { return l.text; }).join('\n'); }
   function lex() { return S.settings.lexicon; }
@@ -207,6 +208,7 @@
   var saveQueue = {};
   var saveTimer = null;
   function touch(song, opts) {
+    S.editVer = (S.editVer || 0) + 1;
     song.updated = Date.now();
     if (!opts || !opts.noRev) song.rev = (song.rev || 0) + 1;
     song.dirtySnap = true;
@@ -597,7 +599,7 @@
     if (kind === 'empty') return '<div class="lgap"></div>';
     var bars = A.tl.bars[i], sub = s.subdivision, cells = sub * bars, start = A.tl.starts[i];
     var n = a.syllables.length;
-    var loopOn = T.loopLine === i;
+    var loopOn = inLoop(i);
     var h = '<div class="lcard' + (loopOn ? ' loop' : '') + '" data-l="' + i + '"><div class="lhead">' +
       '<span class="lno" data-help="barno">Takt ' + (start + 1) + (bars > 1 ? '–' + (start + bars) : '') + '</span>';
     if (kind === 'pause') {
@@ -610,6 +612,7 @@
     var sch = A.rhymes.scheme[i];
     if (L.rhymes && sch) h += '<span class="scheme" style="--sc:var(--r' + ((sch.charCodeAt(0) - 65) % 12) + ')" data-help="scheme">Reim ' + sch + '</span>';
     if (bars > 1) h += '<span class="pill" data-help="bars">' + bars + ' Takte</span>';
+    if (hasCue() && S.cur.cue >= lineStartSec(i) - 0.001 && S.cur.cue < lineEndSec(i) - 0.001) h += '<span class="pill cueflag" data-help="cue-flag">⚑ Start</span>';
     h += '<span class="grow"></span><button class="lmenu" data-act="line-menu" data-help="line-menu" aria-label="Zeilen-Menü">⋯</button></div>';
     // Silben-Chips
     var showBr = L.breaths;
@@ -903,12 +906,17 @@
   function eachLyric(fn) { getAn().kinds.forEach(function (k, i) { if (k === 'lyric') fn(i); }); }
 
   // ---------------------------------------------------------------- Sheets
-  function openSheet(html) {
+  function openSheet(html, kind) {
+    sheetKind = kind || '';
+    $('#sheetBody').classList.toggle('compact', kind === 'practice');
+    $('#sheet').classList.toggle('practice', kind === 'practice');
     $('#sheetBody').innerHTML = html;
     $('#sheet').classList.remove('hidden');
     $('#sheet').setAttribute('aria-hidden', 'false');
   }
   function closeSheet() {
+    sheetKind = '';
+    $('#sheetBody').style.maxHeight = '';
     $('#sheet').classList.add('hidden');
     $('#sheet').setAttribute('aria-hidden', 'true');
     $('#sheetBody').innerHTML = '';
@@ -954,12 +962,21 @@
     }).join('') + '</div>');
   }
 
+  function lineExtraItems(i) {
+    var A = getAn(), h = '';
+    if (A.kinds[i] === 'lyric') h += '<button data-act="practice" data-l="' + i + '"><span class="ic">🎯</span>Flow dieser Zeile üben (Klick, langsamer)</button>';
+    if (T.loopPendingA >= 0 && T.loopPendingA !== i) h += '<button data-act="loop-to" data-l="' + i + '"><span class="ic">⇲</span>Schleife bis hier (ab Takt ' + (A.tl.starts[T.loopPendingA] + 1) + ')</button>';
+    else h += '<button data-act="loop-from" data-l="' + i + '"><span class="ic">⇱</span>Schleife ab hier … (über mehrere Zeilen)</button>';
+    h += '<button data-act="cue-line" data-l="' + i + '"><span class="ic">⚑</span>Startpunkt hier setzen</button>';
+    return h;
+  }
   function lineMenu(i) {
     var A = getAn(), kind = A.kinds[i], bars = A.tl.bars[i];
     if (!isEdit()) {
       openSheet('<h3>Takt ' + (A.tl.starts[i] + 1) + ' · ' + esc(S.cur.lines[i].text.slice(0, 40)) + '</h3><div class="sheet-list">' +
         '<button data-act="line-play" data-l="' + i + '"><span class="ic">▶</span>Ab hier abspielen</button>' +
-        '<button data-act="line-loop" data-l="' + i + '"><span class="ic">🔁</span>' + (T.loopLine === i ? 'Loop beenden' : 'Diese Zeile in Schleife abspielen') + '</button>' +
+        '<button data-act="line-loop" data-l="' + i + '"><span class="ic">🔁</span>' + (inLoop(i) ? 'Schleife beenden' : 'Diese Zeile in Schleife abspielen') + '</button>' +
+        lineExtraItems(i) +
         '<button data-act="flow-mode" data-v="edit"><span class="ic">✎</span>Bearbeiten (Silben setzen, Takte, Tap-Aufnahme …)</button></div>');
       return;
     }
@@ -974,10 +991,101 @@
         '<button data-act="line-stress" data-l="' + i + '"><span class="ic">´</span>Betonung vorschlagen</button>';
     }
     h += '<button data-act="line-play" data-l="' + i + '"><span class="ic">▶</span>Ab hier abspielen</button>' +
-      '<button data-act="line-loop" data-l="' + i + '"><span class="ic">🔁</span>' + (T.loopLine === i ? 'Loop beenden' : 'Diese Zeile in Schleife abspielen') + '</button>';
+      '<button data-act="line-loop" data-l="' + i + '"><span class="ic">🔁</span>' + (inLoop(i) ? 'Schleife beenden' : 'Diese Zeile in Schleife abspielen') + '</button>' +
+      lineExtraItems(i);
     if (kind === 'lyric') h += '<button data-act="tap-line" data-l="' + i + '"><span class="ic">●</span>Tap-Aufnahme ab hier</button>';
     h += '</div>';
     openSheet(h);
+  }
+
+  // ---------------------------------------------------------------- Fenster: Klick · Wiedergabe · Flow üben
+  var sheetKind = '';
+  function rerenderSheet() {
+    if ($('#sheet').classList.contains('hidden')) return;
+    if (sheetKind === 'klick') $('#sheetBody').innerHTML = klickHtml();
+    else if (sheetKind === 'play') $('#sheetBody').innerHTML = playMenuHtml();
+    else if (sheetKind === 'practice') $('#sheetBody').innerHTML = practiceHtml();
+  }
+  function tg2(act, on, label, help) {
+    return '<button class="toggle' + (on ? ' on' : '') + '" data-act="' + act + '"' + (help ? ' data-help="' + help + '"' : '') + '>' + label + '</button>';
+  }
+  function beatVolSeg() {
+    if (!T.hasBeat) return '<p class="muted small">Kein Beat geladen – du hörst nur die Klicks.</p>';
+    var v = S.settings.beatVol;
+    return '<label class="f">Beat-Lautstärke</label><div class="seg">' + [[1, 'Normal'], [0.35, 'Leise'], [0, 'Stumm']].map(function (o) {
+      return '<button data-act="beat-vol" data-v="' + o[0] + '" class="' + (Math.abs(v - o[0]) < 0.01 ? 'on' : '') + '">' + o[1] + '</button>';
+    }).join('') + '</div>';
+  }
+  function rateSeg(act, list) {
+    return '<div class="seg rates">' + list.map(function (r) {
+      return '<button data-act="' + act + '" data-v="' + r + '" class="' + (Math.abs(T.rate * 100 - r) < 1 ? 'on' : '') + '">' + r + ' %</button>';
+    }).join('') + '</div>';
+  }
+  function klickHtml() {
+    var st = S.settings;
+    return '<h3>Klick: Was soll ticken?</h3>' +
+      '<div class="klick-row">' + tg2('metro-toggle', st.metronome, '♩ Metronom', 'metro') + '<span class="muted small">jeder Schlag, die 1 lauter</span></div>' +
+      '<input type="range" id="metroVol" min="0" max="1" step="0.05" value="' + st.metroVol + '" data-help="metro-vol">' +
+      '<div class="klick-row">' + tg2('flow-click-toggle', st.flowClick, '◆ Flow-Klick', 'flow-click') + '<span class="muted small">jede Silbe, die im Raster steht</span></div>' +
+      '<input type="range" id="flowVol" min="0" max="1" step="0.05" value="' + st.flowVol + '" data-help="flow-vol">' +
+      '<div class="row" style="margin-top:6px">' + tg2('flow-accent-toggle', st.flowAccent, 'Betonte Silben lauter', 'flow-accent') + '</div>' +
+      '<p class="muted small">Der Flow-Klick „tickt dir dein Flowmuster vor“: Er klingt wie ein Holzblock, das Metronom wie ein Piepen. Gestrichelte Silben (noch nicht im Raster) ticken nicht.</p>' +
+      '<div class="row" style="justify-content:flex-end"><button class="btn pri" data-act="sheet-close">Fertig</button></div>';
+  }
+  function playMenuHtml() {
+    var st = S.settings;
+    return '<h3>Wiedergabe</h3><div class="kv" style="margin-bottom:10px">' +
+      '<span>Startpunkt</span><b>' + esc(cueLabel()) + '</b><span>Schleife</span><b>' + esc(loopLabel()) + '</b>' +
+      '<span>Geschwindigkeit</span><b>' + Math.round(T.rate * 100) + ' %</b></div>' +
+      '<div class="row"><button class="btn" data-act="cue-set">⚑ Startpunkt = hier</button>' +
+      (hasCue() ? '<button class="btn" data-act="cue-go">Zum Startpunkt</button><button class="btn danger" data-act="cue-clear">Entfernen</button>' : '') + '</div>' +
+      '<div class="row" style="margin-top:8px">' + tg2('play-from-cue-toggle', st.playFromCue, '▶ startet immer am Startpunkt', 'play-from-cue') + '</div>' +
+      '<hr class="sep"><div class="row"><button class="btn" data-act="back15">↺ 15 s zurück</button><button class="btn" data-act="seek-bar" data-v="-1" data-help="seek-back">⏮ 1 Takt</button><button class="btn" data-act="seek-bar" data-v="1" data-help="seek-fwd">1 Takt ⏭</button></div>' +
+      '<hr class="sep"><label class="f">Schleife</label>' +
+      (loopActive() ? '<div class="row"><button class="btn" data-act="loop-off">🔁 Schleife ' + esc(loopLabel()) + ' beenden</button></div>' : '') +
+      '<p class="muted small">Eine Zeile: 🔁 Loop unten. Mehrere Zeilen: ⋯ an der ersten Zeile → „Schleife ab hier“, dann ⋯ an der letzten Zeile → „Schleife bis hier“.</p>' +
+      '<label class="f">Geschwindigkeit</label>' + rateSeg('rate-set', [60, 70, 80, 90, 100]) +
+      '<div style="margin-top:10px">' + beatVolSeg() + '</div>' +
+      '<hr class="sep"><div class="row">' + tg2('follow-toggle', st.follow, '⇣ Mitscrollen', 'follow') + tg2('preroll-toggle', st.preroll, '1 Takt Vorlauf', 'preroll') +
+      '<button class="btn" data-act="prompter">▣ Teleprompter</button></div>' +
+      '<div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn pri" data-act="sheet-close">Fertig</button></div>';
+  }
+  function practiceHtml() {
+    if (!P) return '';
+    var st = S.settings, A = getAn(), ln = S.cur.lines[P.line];
+    return '<h3>Flow üben · ' + esc(loopLabel()) + '</h3>' +
+      '<p class="muted small" style="margin-top:-6px">' + esc(ln ? ln.text : '') + (T.loopTo > T.loopFrom ? ' …' : '') + '</p>' +
+      '<div class="row"><button class="btn pri" id="prPlay" data-act="pr-play">' + (T.playing ? '❚❚ Stopp' : '▶ Start (mit 1 Takt Vorlauf)') + '</button>' +
+      '<span class="muted" id="prInfo">' + practiceInfoText() + '</span></div>' +
+      '<label class="f" style="margin-top:12px">Tempo</label>' + rateSeg('pr-rate', [50, 60, 70, 80, 90, 100]) +
+      '<div class="row" style="margin-top:8px">' + tg2('pr-auto', P.autoUp, '↗ Langsam steigern: alle 2 Durchgänge +10 %', 'pr-auto') + '</div>' +
+      '<label class="f" style="margin-top:12px">Hören</label><div class="row">' +
+      tg2('flow-click-toggle', st.flowClick, '◆ Flow-Klick', 'flow-click') + tg2('metro-toggle', st.metronome, '♩ Metronom', 'metro') + '</div>' +
+      '<div style="margin-top:10px">' + beatVolSeg() + '</div>' +
+      '<p class="muted small">So übst du: erst nur den Flow-Klick bei 60 % hören und mitsprechen, dann mit leisem Beat, dann normal und schneller.</p>' +
+      '<div class="row" style="justify-content:flex-end"><button class="btn" data-act="pr-end">Üben beenden</button><button class="btn" data-act="sheet-close">Ausblenden</button></div>';
+  }
+  function practiceInfoText() { return 'Durchgang ' + (T.loopCount + 1) + ' · ' + Math.round(T.rate * 100) + ' %'; }
+  function updatePracticeInfo() {
+    var el = $('#prInfo');
+    if (el && sheetKind === 'practice') { el.textContent = practiceInfoText(); $$('#sheetBody .rates button').forEach(function (b) { b.classList.toggle('on', Math.abs(T.rate * 100 - Number(b.dataset.v)) < 1); }); }
+  }
+  function openPractice(i) {
+    var fresh = !P;
+    P = { line: i, autoUp: P ? P.autoUp : false };
+    if (!(T.loopFrom <= i && i <= T.loopTo)) setLoopLines(i, i, true);
+    T.loopCount = 0;
+    if (fresh && !S.settings.flowClick && !S.settings.metronome) { S.settings.flowClick = true; saveSettings(); }
+    if (S.view === 'flow') renderFlow();
+    renderMini();
+    openSheet(practiceHtml(), 'practice');
+    var card = $('#v-flow .lcard[data-l="' + T.loopFrom + '"]');
+    if (card) {
+      scrollToCard(card, false);
+      // Fenster nur so hoch wie der Platz unter der Zeile – die Zeile bleibt beim Üben sichtbar
+      var free = window.innerHeight - card.getBoundingClientRect().bottom - 10;
+      $('#sheetBody').style.maxHeight = Math.max(260, free) + 'px';
+    }
   }
 
   function wordEditSheet() {
@@ -1016,8 +1124,10 @@
   try { audioEl.preservesPitch = true; audioEl.mozPreservesPitch = true; audioEl.webkitPreservesPitch = true; } catch (e) {}
   var T = {
     hasBeat: false, url: null, ctx: null, playing: false, vStart: 0, vPos: 0, rate: 1,
-    lastBeat: -1e9, loop: null, loopLine: -1, peaks: null, duration: 0, waveImg: null, analyzing: false
+    lastBeat: -1e9, loop: null, loopFrom: -1, loopTo: -1, loopPendingA: -1, loopCount: 0, peaks: null, duration: 0,
+    waveImg: null, analyzing: false, flowIdx: 0, flowKey: '', flowTicks: 0, beatGain: null
   };
+  var P = null;   // Übe-Modus: { line, autoUp }
   function actx() {
     if (!T.ctx) {
       var AC = window.AudioContext || window.webkitAudioContext;
@@ -1056,6 +1166,8 @@
     T.playing = true;
     T.lastBeat = beatIndexAt(tPos());
     if (tPos() <= songOffset() + 0.01) T.lastBeat = beatIndexAt(tPos()) - 1;
+    resetFlowIdx(tPos());
+    applyBeatVol();
     startEngine();
     renderTransportState();
     keepAwake(true);
@@ -1074,6 +1186,7 @@
     if (T.hasBeat) audioEl.currentTime = t;
     else { T.vPos = t; if (T.ctx) T.vStart = T.ctx.currentTime; }
     T.lastBeat = beatIndexAt(t) - 1;
+    resetFlowIdx(t);
     updatePlayhead(true);
     drawWave();
   }
@@ -1087,20 +1200,134 @@
     var t = lineStartSec(i) - (S.settings.preroll ? songBarSec() : 0);
     tPlay(Math.max(0, t));
   }
-  function setLoopLine(i) {
-    if (T.loopLine === i || i < 0) { T.loopLine = -1; T.loop = null; }
-    else {
-      var A = getAn();
-      if (!A.tl.bars[i]) return;
-      T.loopLine = i;
-      var a = lineStartSec(i);
-      T.loop = { a: a, b: a + A.tl.bars[i] * songBarSec() };
-    }
+  function lineEndSec(i) { var A = getAn(); return lineStartSec(i) + A.tl.bars[i] * songBarSec(); }
+  function loopActive() { return T.loopFrom >= 0; }
+  function inLoop(i) { return T.loopFrom >= 0 && i >= T.loopFrom && i <= T.loopTo; }
+  /** Schleife von Zeile a bis Zeile b (inklusive). */
+  function setLoopLines(a, b, quiet) {
+    var A = getAn();
+    if (a > b) { var x = a; a = b; b = x; }
+    while (a <= b && !A.tl.bars[a]) a++;
+    while (b >= a && !A.tl.bars[b]) b--;
+    if (a > b) return;
+    T.loopFrom = a; T.loopTo = b; T.loopPendingA = -1;
+    if (!quiet) T.loopCount = 0;
+    T.loop = { a: lineStartSec(a), b: lineEndSec(b) };
+    if (!quiet) { if (S.view === 'flow') renderFlow(); renderMini(); }
+  }
+  function clearLoop() {
+    T.loopFrom = T.loopTo = -1; T.loop = null; T.loopCount = 0; P = null;
     if (S.view === 'flow') renderFlow();
+    if (S.view === 'beat') renderBeat();
     renderMini();
   }
+  function setLoopLine(i) {
+    if (i < 0 || (T.loopFrom === i && T.loopTo === i)) clearLoop();
+    else setLoopLines(i, i);
+  }
+  function recalcLoop() { if (loopActive()) setLoopLines(T.loopFrom, T.loopTo, true); }
+  function loopLabel() {
+    if (!loopActive()) return 'aus';
+    var A = getAn();
+    var a = A.tl.starts[T.loopFrom] + 1, b = A.tl.starts[T.loopTo] + A.tl.bars[T.loopTo];
+    return a === b ? 'Takt ' + a : 'Takt ' + a + '–' + b;
+  }
+  function onLoopWrap() {
+    T.loopCount++;
+    if (P && P.autoUp && T.loopCount % 2 === 0 && T.rate < 0.999) {
+      tSetRate(Math.min(1, Math.round((T.rate + 0.1) * 10) / 10));
+      toast('Tempo jetzt ' + Math.round(T.rate * 100) + ' %');
+    }
+    if (P) updatePracticeInfo();
+  }
+
+  // ---------------------------------------------------------------- Startpunkt & Beat-Lautstärke
+  function hasCue() { return !!S.cur && S.cur.cue !== null && S.cur.cue !== undefined; }
+  function cueLabel() {
+    if (!hasCue()) return 'nicht gesetzt';
+    var barPos = (S.cur.cue - songOffset()) / songBarSec();
+    return (barPos >= -0.001 ? 'Takt ' + (Math.floor(barPos + 1e-6) + 1) + ' · ' : '') + fmtTime(S.cur.cue);
+  }
+  function setCue(t) {
+    S.cur.cue = Math.max(0, t);
+    touch(S.cur, { noRev: true });
+    toast('Startpunkt: ' + cueLabel());
+    if (S.view === 'flow') renderFlow();
+    if (S.view === 'beat') renderBeat();
+  }
+  /** Startpunkt auf den Anfang des laufenden Takts setzen (vor Takt 1: genau die aktuelle Zeit). */
+  function cueFromNow() {
+    var t = tPos(), barPos = (t - songOffset()) / songBarSec();
+    setCue(barPos >= 0 ? songOffset() + Math.floor(barPos + 1e-6) * songBarSec() : t);
+  }
+  function playPressed() {
+    if (T.playing) { tPause(); return; }
+    if (hasCue() && S.settings.playFromCue) { tPlay(Math.max(0, S.cur.cue - (S.settings.preroll ? songBarSec() : 0))); return; }
+    tPlay();
+  }
+  function applyBeatVol() {
+    var v = S.settings.beatVol;
+    audioEl.muted = v <= 0;
+    if (v > 0 && v < 1 && !T.beatGain && T.hasBeat) {
+      var c = actx();
+      try {
+        var src = c.createMediaElementSource(audioEl);
+        T.beatGain = c.createGain();
+        src.connect(T.beatGain); T.beatGain.connect(c.destination);
+      } catch (e) { T.beatGain = null; }
+    }
+    if (T.beatGain) T.beatGain.gain.value = v > 0 ? v : 1;
+    else { try { audioEl.volume = v > 0 ? v : 1; } catch (e) {} }
+  }
+
+  // ---------------------------------------------------------------- Flow-Klick (tickt auf jeder gesetzten Silbe)
+  var flowEvCache = { key: '', ev: [] };
+  function flowEvents() {
+    var s = S.cur;
+    if (!s) return [];
+    var key = s.id + '|' + s.rev + '|' + (S.editVer || 0) + '|' + s.bpm + '|' + s.offsetMs + '|' + s.introBars;
+    if (flowEvCache.key === key) return flowEvCache.ev;
+    var A = getAn(), bs = songBarSec(), off = songOffset(), ev = [], seen = {};
+    s.lines.forEach(function (ln, i) {
+      if (A.kinds[i] !== 'lyric') return;
+      var start = A.tl.starts[i], max = A.tl.bars[i] * C.TICKS;
+      (ln.syl || []).forEach(function (m, k) {
+        if (m.pos === null || m.pos === undefined || !A.analyses[i].syllables[k]) return;
+        var t = off + (start + Math.min(m.pos, max - 1) / C.TICKS) * bs;
+        var id = Math.round(t * 1000);
+        if (seen[id]) { if (m.stress) seen[id].accent = true; return; }
+        seen[id] = { t: t, accent: !!m.stress, line: i, k: k };
+        ev.push(seen[id]);
+      });
+    });
+    ev.sort(function (a, b) { return a.t - b.t; });
+    flowEvCache = { key: key, ev: ev };
+    return ev;
+  }
+  function resetFlowIdx(t) {
+    var ev = flowEvents(), lo = 0, hi = ev.length;
+    while (lo < hi) { var mid = (lo + hi) >> 1; if (ev[mid].t < t - 0.005) lo = mid + 1; else hi = mid; }
+    T.flowIdx = lo;
+    T.flowKey = flowEvCache.key;
+  }
+  /** Holzblock-artiger Klick – klingt bewusst anders als das Metronom (Rechteck). */
+  function flowTick(when, accent) {
+    var c = T.ctx, o = c.createOscillator(), g = c.createGain();
+    o.type = 'sine';
+    var f = accent ? 2100 : 1500;
+    o.frequency.setValueAtTime(f, when);
+    o.frequency.exponentialRampToValueAtTime(f * 0.55, when + 0.04);
+    var vol = S.settings.flowVol * (accent ? 0.95 : 0.5);
+    g.gain.setValueAtTime(0.0001, when);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol), when + 0.003);
+    g.gain.exponentialRampToValueAtTime(0.0001, when + 0.07);
+    o.connect(g); g.connect(c.destination);
+    o.start(when); o.stop(when + 0.08);
+    T.flowTicks++;
+  }
+
   audioEl.addEventListener('ended', function () {
-    if (T.loop) { tSeek(T.loop.a); tPlay(); return; }
+    if (T.loop) { tSeek(T.loop.a); onLoopWrap(); tPlay(); return; }
     T.playing = false; renderTransportState(); keepAwake(false);
   });
   audioEl.addEventListener('pause', function () { if (T.hasBeat && T.playing && !audioEl.ended) { T.playing = false; renderTransportState(); } });
@@ -1113,8 +1340,20 @@
   function engineTick() {
     if (!T.playing) { clearInterval(engineTimer); engineTimer = null; return; }
     var now = tPos();
-    if (T.loop && now >= T.loop.b) { tSeek(T.loop.a); now = T.loop.a; }
+    if (T.loop && now >= T.loop.b - 0.008) { tSeek(T.loop.a); now = T.loop.a; onLoopWrap(); }
     if (!T.hasBeat && now >= tDuration()) { tPause(); tSeek(0); return; }
+    var loopEnd = T.loop ? T.loop.b - 0.002 : Infinity;
+    if (S.settings.flowClick && T.ctx && S.cur) {
+      var ev = flowEvents();
+      if (T.flowKey !== flowEvCache.key) resetFlowIdx(now);
+      var la = 0.12 * T.rate, g2 = 0;
+      while (T.flowIdx < ev.length && g2++ < 24) {
+        var e = ev[T.flowIdx];
+        if (e.t > now + la || e.t >= loopEnd) break;
+        if (e.t >= now - 0.03) flowTick(T.ctx.currentTime + Math.max(0, (e.t - now) / T.rate), e.accent && S.settings.flowAccent);
+        T.flowIdx++;
+      }
+    }
     if (S.settings.metronome && T.ctx && S.cur) {
       var beat = songBarSec() / 4, off = songOffset();
       var look = 0.12 * T.rate;
@@ -1122,7 +1361,7 @@
       var guard = 0;
       while (guard++ < 8) {
         var nb = T.lastBeat + 1, bt = off + nb * beat;
-        if (bt > now + look) break;
+        if (bt > now + look || bt >= loopEnd) break;
         if (bt >= now - 0.03 && bt >= 0) click(T.ctx.currentTime + Math.max(0, (bt - now) / T.rate), ((nb % 4) + 4) % 4 === 0);
         T.lastBeat = nb;
       }
@@ -1174,9 +1413,16 @@
     if (!card) return;
     card.classList.add('playing');
     $$('.cell[data-c="' + cell + '"], .chip[data-c="' + cell + '"]', card).forEach(function (e) { e.classList.add('now'); });
-    if (lineChanged && T.playing && S.settings.follow && !force) {
-      card.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    }
+    if (lineChanged && T.playing && S.settings.follow && !force) scrollToCard(card, true);
+  }
+  /** Zeile ins Bild holen. Ist das Übe-Fenster offen, direkt unter die Werkzeugleiste (sonst verdeckt es die Zeile). */
+  function scrollToCard(card, smooth) {
+    if (sheetKind === 'practice' && !$('#sheet').classList.contains('hidden')) {
+      var tools = $('#v-flow .ftools');
+      var below = tools ? tools.getBoundingClientRect().bottom : 120;
+      var y = card.getBoundingClientRect().top + window.scrollY - below - 8;
+      window.scrollTo({ top: Math.max(0, y), behavior: smooth ? 'smooth' : 'auto' });
+    } else card.scrollIntoView({ block: 'center', behavior: smooth ? 'smooth' : 'auto' });
   }
   function posText() {
     var t = tPos();
@@ -1184,7 +1430,7 @@
     var barPos = (t - songOffset()) / songBarSec();
     if (barPos < 0) return fmtTime(t) + ' · Vorlauf';
     var bar = Math.floor(barPos) + 1, beat = Math.floor((barPos % 1) * 4) + 1;
-    return fmtTime(t) + ' · T' + bar + '.' + beat;
+    return fmtTime(t) + ' · T' + bar + '.' + beat + (Math.abs(T.rate - 1) > 0.001 ? ' · ' + Math.round(T.rate * 100) + '%' : '');
   }
 
   var wakeLock = null;
@@ -1204,11 +1450,11 @@
       return '<button class="mbtn' + (on ? ' on' : '') + '" data-act="' + act + '" data-help="' + help + '"><span class="mi">' + icon + '</span><span class="ml">' + label + '</span></button>';
     };
     el.innerHTML = '<button class="pbtn" data-act="play" data-help="play" aria-label="Abspielen/Pause">' + (T.playing ? '❚❚' : '▶') + '</button>' +
+      mb('back15', '↺', '15 s', false, 'back15') +
       '<div class="pos" id="miniPos" data-help="mini-pos">' + esc(posText()) + '</div>' +
-      mb('metro-toggle', '♩', 'Klick', S.settings.metronome, 'metro') +
-      mb('mini-loop', '🔁', 'Loop', T.loopLine >= 0, 'loop') +
-      mb('follow-toggle', '⇣', 'Folgen', S.settings.follow, 'follow') +
-      mb('prompter', '▣', 'Prompter', false, 'prompter');
+      mb('klick-menu', '♩', 'Klick', S.settings.metronome || S.settings.flowClick, 'klick-menu') +
+      mb('mini-loop', '🔁', 'Loop', loopActive(), 'loop') +
+      mb('play-menu', '⋯', 'Mehr', false, 'play-menu');
     el.classList.remove('hidden');
     document.body.classList.add('has-mini');
   }
@@ -1220,6 +1466,7 @@
     var b = $('#mini .pbtn'); if (b) b.textContent = T.playing ? '❚❚' : '▶';
     var bp = $('#bigPlay'); if (bp) bp.textContent = T.playing ? '❚❚' : '▶';
     var pp = $('#promptPlay'); if (pp) pp.textContent = T.playing ? '❚❚ Pause' : '▶ Start';
+    var pr = $('#prPlay'); if (pr) pr.textContent = T.playing ? '❚❚ Stopp' : '▶ Start (mit 1 Takt Vorlauf)';
     if (!T.playing) { updatePlayhead(true); updateMiniPos(); }
   }
 
@@ -1273,11 +1520,19 @@
 
     h += '<div class="card"><h3>Wiedergabe</h3><div class="row">' +
       '<button class="toggle' + (S.settings.metronome ? ' on' : '') + '" data-act="metro-toggle" data-help="metro">♩ Metronom-Klick</button>' +
+      '<button class="toggle' + (S.settings.flowClick ? ' on' : '') + '" data-act="flow-click-toggle" data-help="flow-click">◆ Flow-Klick</button>' +
       '<button class="toggle' + (S.settings.preroll ? ' on' : '') + '" data-act="preroll-toggle" data-help="preroll">1 Takt Vorlauf</button>' +
       '<button class="toggle' + (S.settings.follow ? ' on' : '') + '" data-act="follow-toggle" data-help="follow">Mitscrollen</button>' +
-      (T.loopLine >= 0 ? '<button class="toggle on" data-act="loop-off" data-help="loop">🔁 Schleife aus</button>' : '') +
+      (loopActive() ? '<button class="toggle on" data-act="loop-off" data-help="loop-off">🔁 Schleife ' + loopLabel() + ' aus</button>' : '') +
       '</div><label class="f" style="margin-top:12px" data-help="metro-vol">Lautstärke Metronom</label>' +
-      '<input type="range" id="metroVol" min="0" max="1" step="0.05" value="' + S.settings.metroVol + '" data-help="metro-vol"></div>';
+      '<input type="range" id="metroVol" min="0" max="1" step="0.05" value="' + S.settings.metroVol + '" data-help="metro-vol">' +
+      '<label class="f" style="margin-top:8px" data-help="flow-vol">Lautstärke Flow-Klick</label>' +
+      '<input type="range" id="flowVol" min="0" max="1" step="0.05" value="' + S.settings.flowVol + '" data-help="flow-vol">' +
+      '<div style="margin-top:10px">' + beatVolSeg() + '</div>' +
+      '<hr class="sep"><label class="f" data-help="cue-flag">Startpunkt: ' + esc(cueLabel()) + '</label><div class="row">' +
+      '<button class="btn sm" data-act="cue-set">⚑ Startpunkt = hier</button>' + (hasCue() ? '<button class="btn sm" data-act="cue-go">Zum Startpunkt</button><button class="btn sm danger" data-act="cue-clear">Entfernen</button>' : '') +
+      '<button class="toggle' + (S.settings.playFromCue ? ' on' : '') + '" data-act="play-from-cue-toggle" data-help="play-from-cue">▶ startet am Startpunkt</button>' +
+      '<button class="btn sm" data-act="back15">↺ 15 s zurück</button></div></div>';
     v.innerHTML = h;
     setupWave();
     drawWave(true);
@@ -1358,6 +1613,12 @@
       ctx2.fillStyle = 'rgba(255,224,102,.15)';
       ctx2.fillRect(T.loop.a / dur * W, 0, (T.loop.b - T.loop.a) / dur * W, H);
     }
+    if (dur && hasCue()) {
+      ctx2.fillStyle = styles.getPropertyValue('--ok');
+      var cx = Math.round(S.cur.cue / dur * W);
+      ctx2.fillRect(cx, 0, 2 * dpr, H);
+      ctx2.fillRect(cx, 0, 9 * dpr, 7 * dpr);
+    }
     if (dur) {
       ctx2.fillStyle = styles.getPropertyValue('--acc');
       ctx2.fillRect(Math.round(tPos() / dur * W) - dpr, 0, 2 * dpr, H);
@@ -1368,7 +1629,7 @@
   function loadBeatForSong(song) {
     tPause();
     if (T.url) { URL.revokeObjectURL(T.url); T.url = null; }
-    T.hasBeat = false; T.peaks = null; T.duration = 0; T.vPos = 0; T.loop = null; T.loopLine = -1;
+    T.hasBeat = false; T.peaks = null; T.duration = 0; T.vPos = 0; T.loop = null; T.loopFrom = T.loopTo = T.loopPendingA = -1; P = null;
     audioEl.removeAttribute('src');
     try { audioEl.load(); } catch (e) {}
     if (!song.beat) { waveCache.key = ''; if (S.view === 'beat') renderBeat(); return Promise.resolve(); }
@@ -1480,7 +1741,7 @@
     touch(S.cur, { noRev: true });
     var inp = $('#bpm'); if (inp && document.activeElement !== inp) inp.value = S.cur.bpm;
     waveCache.key = '';
-    if (T.loopLine >= 0) { var l = T.loopLine; T.loopLine = -1; setLoopLine(l); }
+    recalcLoop();
     drawWave();
   }
   function setOffset(ms) {
@@ -1489,6 +1750,7 @@
     S.cur.bpmSet = true;
     touch(S.cur, { noRev: true });
     var inp = $('#offset'); if (inp) inp.value = S.cur.offsetMs;
+    recalcLoop();
     waveCache.key = '';
     drawWave();
   }
@@ -1582,7 +1844,7 @@
     S.cur.lines.forEach(function (l, i) {
       var k = A.kinds[i];
       if (k === 'heading') html += '<div class="ph">' + esc(l.text.trim().replace(/^\[|\]$/g, '')) + '</div>';
-      else if (k === 'lyric') html += '<div class="pl" data-l="' + i + '" data-act="prompt-jump">' + breathHtml(l.text) + '</div>';
+      else if (k === 'lyric') html += '<div class="pl" data-l="' + i + '" data-act="prompt-jump">' + karaokeHtml(i, A) + '</div>';
       else if (k === 'pause') html += '<div class="pl" data-l="' + i + '" style="opacity:.5">· · ·</div>';
     });
     html += '</div>';
@@ -1605,10 +1867,50 @@
         esc(trail.replace(/\//g, '')) + (trail.indexOf('/') >= 0 ? ' ' + BR : '');
     }).join('');
   }
-  var promptState = -1;
+  /** Zeile als einzelne Silben, damit sie im Takt aufleuchten können (Karaoke). */
+  function karaokeHtml(i, A) {
+    var a = A.analyses[i], ln = S.cur.lines[i], out = [], br = {};
+    (a.breaths || []).forEach(function (k) { br[k] = true; });
+    if (br[-1]) out.push('<span class="pbr">’</span>');
+    a.words.forEach(function (w) {
+      if (!w.syl.length) { out.push(esc(w.raw)); return; }
+      var s = '';
+      for (var k = w.first; k < w.first + w.syl.length; k++) {
+        var m = ln.syl[k] || {};
+        var placed = m.pos !== null && m.pos !== undefined;
+        s += '<span class="ks' + (placed ? '' : ' unpl') + '" data-k="' + k + '"' + (placed ? ' data-p="' + m.pos + '"' : '') + '>' + esc(a.syllables[k].t) + '</span>';
+      }
+      if (br[w.first + w.syl.length - 1]) s += ' <span class="pbr">’</span>';
+      out.push(s);
+    });
+    return out.join(' ');
+  }
+  var promptState = -1, promptSyl = '';
   function updatePrompter() {
     var loc = currentLoc();
     var line = loc ? loc.line : -1;
+    // aktuelle Silbe: die letzte gesetzte Silbe der Zeile, deren Position schon erreicht ist
+    var sylKey = '';
+    if (line >= 0) {
+      var best = -1, bestPos = -1;
+      $$('#ptext .pl[data-l="' + line + '"] .ks[data-p]').forEach(function (e) {
+        var p = Number(e.dataset.p);
+        if (p <= loc.tick + 0.5 && p >= bestPos) { bestPos = p; best = Number(e.dataset.k); }
+      });
+      sylKey = line + ':' + best + ':' + bestPos;
+    }
+    if (sylKey !== promptSyl) {
+      promptSyl = sylKey;
+      $$('#ptext .ks.now, #ptext .ks.sung').forEach(function (e) { e.classList.remove('now', 'sung'); });
+      if (line >= 0) {
+        var bp = Number(sylKey.split(':')[2]);
+        $$('#ptext .pl[data-l="' + line + '"] .ks[data-p]').forEach(function (e) {
+          var p = Number(e.dataset.p);
+          if (p === bp && bp >= 0) e.classList.add('now');
+          else if (p < bp) e.classList.add('sung');
+        });
+      }
+    }
     if (line === promptState) return;
     promptState = line;
     $$('#ptext .pl').forEach(function (e) {
@@ -1956,7 +2258,7 @@
       closeSheet(); renderFlow();
     },
     'line-play': function (el) { closeSheet(); playFromLine(Number(el.dataset.l)); },
-    'line-loop': function (el) { closeSheet(); var i = Number(el.dataset.l); setLoopLine(i); if (T.loopLine === i && !T.playing) playFromLine(i); },
+    'line-loop': function (el) { closeSheet(); var i = Number(el.dataset.l); setLoopLine(i); if (inLoop(i) && !T.playing) playFromLine(i); },
     'tap-line': function (el) { openTapper(Number(el.dataset.l)); },
     'tap-start': function () { openTapper(0); },
     'all-auto': function () { pushUndo(); eachLyric(function (i) { lineAuto(i, 'seq'); }); touch(S.cur, { noRev: true }); closeSheet(); renderFlow(); toast('Alle Zeilen gesetzt', { label: 'Rückgängig', fn: doUndo }); },
@@ -1971,17 +2273,50 @@
     'sel-done': function () { S.sel = null; refreshSelection(); },
     'word-edit': wordEditSheet,
     'sel-breath': function () { if (S.sel) toggleBreathAt(S.sel.line, getAn().analyses[S.sel.line].syllables[S.sel.syl].w); },
-    'play': function () { tToggle(); },
-    'metro-toggle': function () { S.settings.metronome = !S.settings.metronome; saveSettings(); if (S.settings.metronome) actx(); renderMini(); if (S.view === 'beat') renderBeat(); },
-    'follow-toggle': function () { S.settings.follow = !S.settings.follow; saveSettings(); renderMini(); if (S.view === 'beat') renderBeat(); },
-    'preroll-toggle': function () { S.settings.preroll = !S.settings.preroll; saveSettings(); renderBeat(); },
+    'play': playPressed,
+    'back15': function () { tSeek(tPos() - 15); updateClock(); updateMiniPos(); },
+    'klick-menu': function () { actx(); openSheet(klickHtml(), 'klick'); },
+    'play-menu': function () { openSheet(playMenuHtml(), 'play'); },
+    'flow-click-toggle': function () { S.settings.flowClick = !S.settings.flowClick; saveSettings(); if (S.settings.flowClick) { actx(); resetFlowIdx(tPos()); } renderMini(); rerenderSheet(); if (S.view === 'beat') renderBeat(); },
+    'flow-accent-toggle': function () { S.settings.flowAccent = !S.settings.flowAccent; saveSettings(); rerenderSheet(); },
+    'play-from-cue-toggle': function () { S.settings.playFromCue = !S.settings.playFromCue; saveSettings(); rerenderSheet(); if (S.view === 'beat') renderBeat(); },
+    'cue-set': function () { cueFromNow(); rerenderSheet(); },
+    'cue-line': function (el) { closeSheet(); setCue(lineStartSec(Number(el.dataset.l))); },
+    'cue-go': function () { if (hasCue()) { tSeek(S.cur.cue); updateClock(); updateMiniPos(); } rerenderSheet(); },
+    'cue-clear': function () { S.cur.cue = null; touch(S.cur, { noRev: true }); toast('Startpunkt entfernt'); rerenderSheet(); if (S.view === 'flow') renderFlow(); if (S.view === 'beat') renderBeat(); },
+    'beat-vol': function (el) { S.settings.beatVol = Number(el.dataset.v); saveSettings(); applyBeatVol(); rerenderSheet(); if (S.view === 'beat') renderBeat(); },
+    'rate-set': function (el) { tSetRate(Number(el.dataset.v) / 100); rerenderSheet(); if (S.view === 'beat') renderBeat(); updateMiniPos(); },
+    'loop-from': function (el) {
+      closeSheet();
+      T.loopPendingA = Number(el.dataset.l);
+      toast('Startzeile gemerkt – jetzt ⋯ an der letzten Zeile → „Schleife bis hier“');
+    },
+    'loop-to': function (el) {
+      closeSheet();
+      var a = T.loopPendingA, b = Number(el.dataset.l);
+      setLoopLines(a, b);
+      toast('Schleife: ' + loopLabel());
+      if (!T.playing) tPlay(Math.max(0, T.loop.a - (S.settings.preroll ? songBarSec() : 0)));
+    },
+    'practice': function (el) { openPractice(Number(el.dataset.l)); },
+    'pr-play': function () {
+      if (T.playing) tPause();
+      else if (T.loop) { T.loopCount = 0; tPlay(Math.max(0, T.loop.a - songBarSec())); }
+      rerenderSheet();
+    },
+    'pr-rate': function (el) { tSetRate(Number(el.dataset.v) / 100); rerenderSheet(); updateMiniPos(); },
+    'pr-auto': function () { if (P) P.autoUp = !P.autoUp; rerenderSheet(); },
+    'pr-end': function () { closeSheet(); tPause(); clearLoop(); tSetRate(1); updateMiniPos(); },
+    'metro-toggle': function () { S.settings.metronome = !S.settings.metronome; saveSettings(); if (S.settings.metronome) actx(); renderMini(); rerenderSheet(); if (S.view === 'beat') renderBeat(); },
+    'follow-toggle': function () { S.settings.follow = !S.settings.follow; saveSettings(); renderMini(); rerenderSheet(); if (S.view === 'beat') renderBeat(); },
+    'preroll-toggle': function () { S.settings.preroll = !S.settings.preroll; saveSettings(); rerenderSheet(); if (S.view === 'beat') renderBeat(); },
     'mini-loop': function () {
-      if (T.loopLine >= 0) { setLoopLine(-1); return; }
+      if (loopActive()) { clearLoop(); return; }
       var i = S.sel ? S.sel.line : (playheadState.line >= 0 ? playheadState.line : -1);
       if (i < 0) { var A = getAn(); i = A.kinds.indexOf('lyric'); }
       if (i >= 0) { setLoopLine(i); toast('Loop: Takt ' + (getAn().tl.starts[i] + 1)); if (!T.playing) tPlay(lineStartSec(i)); }
     },
-    'loop-off': function () { setLoopLine(-1); renderBeat(); },
+    'loop-off': function () { closeSheet(); clearLoop(); },
     'seek-bar': function (el) { tSeek(tPos() + Number(el.dataset.v) * songBarSec()); updateClock(); updateMiniPos(); },
     'beat-load': function () { $('#fileAudio').click(); },
     'beat-remove': function () {
@@ -2217,11 +2552,11 @@
     'word-edit': { t: 'Silben korrigieren', d: 'Falls die App ein Wort falsch trennt: hier richtig trennen, z. B. „Mu-se-um“. Gilt dann für alle Songs.' },
     'sel-done': { t: 'Fertig', d: 'Hebt die Auswahl auf.' },
     // Player
-    'play': { t: 'Abspielen / Pause', d: 'Startet den Beat – oder, wenn keiner geladen ist, das Metronom. Im Flow leuchtet dabei die aktuelle Zeile und das aktuelle Kästchen.' },
+    'play': { t: 'Abspielen / Pause', d: 'Startet den Beat – oder, wenn keiner geladen ist, nur die Klicks. Ist ein Startpunkt gesetzt, geht es dort los. Im Flow leuchten die aktuelle Zeile und das aktuelle Kästchen.' },
     'mini-pos': { t: 'Position', d: 'Zeit im Beat und Takt.Schlag, z. B. „T12.3“ = Takt 12, Schlag 3. „Vorlauf“ = vor Takt 1.' },
     'metro': { t: 'Metronom-Klick', d: 'Klickt auf jeden Schlag (lauter auf der 1). Hilft beim Einstellen von Takt 1 und funktioniert auch ohne Beat.' },
     'metro-toggle': { t: 'Metronom-Klick', d: 'Klickt auf jeden Schlag (lauter auf der 1). Hilft beim Einstellen von Takt 1 und funktioniert auch ohne Beat.' },
-    'loop': { t: 'Schleife', d: 'Spielt die aktuelle (oder ausgewählte) Zeile immer wieder ab. Nochmal tippen beendet die Schleife.' },
+    'loop': { t: 'Schleife', d: 'Spielt die aktuelle (oder ausgewählte) Zeile immer wieder ab. Läuft schon eine Schleife, beendet ein Tipp sie. Mehrere Zeilen: ⋯ an der Zeile → „Schleife ab hier“.' },
     'mini-loop': { t: 'Schleife', d: 'Spielt die aktuelle (oder ausgewählte) Zeile immer wieder ab. Nochmal tippen beendet die Schleife.' },
     'loop-off': { t: 'Schleife aus', d: 'Beendet die Schleife; die Wiedergabe läuft normal weiter.' },
     'follow': { t: 'Mitscrollen', d: 'Ist das an, scrollt der Flow beim Abspielen automatisch zur aktuellen Zeile.' },
@@ -2271,7 +2606,30 @@
     'intro-open': { t: 'Einführung', d: 'Zeigt die kurze Einführung vom ersten Start noch einmal.' },
     'tips-reset': { t: 'Tipps wieder anzeigen', d: 'Blendet die „So funktioniert diese Seite“-Karten auf allen Seiten wieder ein.' },
     'tip-close': { t: 'Verstanden', d: 'Blendet diesen Tipp aus. Unter Mehr kannst du alle Tipps wieder einblenden.' },
-    'sheet-close': { t: 'Schließen', d: 'Schließt dieses Fenster, ohne etwas zu ändern.' }
+    'sheet-close': { t: 'Schließen', d: 'Schließt dieses Fenster, ohne etwas zu ändern.' },
+    // Üben, Klick, Startpunkt, Schleife
+    'back15': { t: '15 Sekunden zurück', d: 'Springt 15 Sekunden zurück – praktisch, um eine Stelle nochmal zu hören.' },
+    'klick-menu': { t: 'Klick', d: 'Wähle, was beim Abspielen tickt: das Metronom (jeder Schlag) und/oder der Flow-Klick (jede Silbe, die im Raster steht – so hörst du dein Flowmuster vorgetickt).' },
+    'play-menu': { t: 'Wiedergabe', d: 'Startpunkt festlegen, 15 s zurück, Schleife, Geschwindigkeit, Beat-Lautstärke, Mitscrollen und Teleprompter.' },
+    'flow-click': { t: 'Flow-Klick', d: 'Tickt beim Abspielen auf jeder Silbe, die im Raster steht – wie ein Holzblock, deutlich anders als das Metronom. So kannst du das Timing deines Flows üben, auch ohne Beat.' },
+    'flow-accent': { t: 'Betonte Silben lauter', d: 'Silben mit Akzent (´) ticken lauter und höher – so hörst du, wo der Druck im Flow liegt.' },
+    'flow-vol': { t: 'Lautstärke Flow-Klick', d: 'Wie laut der Flow-Klick ist.' },
+    '#flowVol': { t: 'Lautstärke Flow-Klick', d: 'Wie laut der Flow-Klick ist.' },
+    'play-from-cue': { t: 'Immer am Startpunkt starten', d: 'Ist das an, startet ▶ immer am Startpunkt (mit Vorlauf, falls eingeschaltet) – egal, wo du vorher angehalten hast.' },
+    'cue-set': { t: 'Startpunkt setzen', d: 'Setzt den Startpunkt an den Anfang des Takts, in dem die Wiedergabe gerade steht.' },
+    'cue-line': { t: 'Startpunkt hier', d: 'Setzt den Startpunkt an den Anfang dieser Zeile. ▶ startet dann immer hier.' },
+    'cue-go': { t: 'Zum Startpunkt', d: 'Springt zum Startpunkt, ohne abzuspielen.' },
+    'cue-clear': { t: 'Startpunkt entfernen', d: 'Danach spielt ▶ wieder dort weiter, wo du angehalten hast.' },
+    'cue-flag': { t: 'Startpunkt', d: 'Hier startet die Wiedergabe, wenn du ▶ drückst. Ändern: ⋯ an einer Zeile → „Startpunkt hier setzen“ oder ⋯ Mehr im Player.' },
+    'beat-vol': { t: 'Beat-Lautstärke', d: 'Normal, leise oder stumm. Stumm + Flow-Klick = du hörst nur dein Flowmuster.' },
+    'rate-set': { t: 'Geschwindigkeit', d: 'Spielt Beat und Klicks langsamer ab, ohne dass sich die Tonhöhe ändert.' },
+    'loop-from': { t: 'Schleife ab hier', d: 'Merkt sich diese Zeile als Anfang einer Schleife. Danach ⋯ an der letzten Zeile → „Schleife bis hier“.' },
+    'loop-to': { t: 'Schleife bis hier', d: 'Legt die Schleife von der gemerkten Startzeile bis zu dieser Zeile fest und spielt sie ab.' },
+    'practice': { t: 'Flow üben', d: 'Spielt diese Zeile in Schleife mit Flow-Klick. Du kannst das Tempo senken, automatisch steigern lassen und den Beat leiser oder stumm schalten.' },
+    'pr-play': { t: 'Start / Stopp', d: 'Startet die Übungsschleife mit einem Takt Vorlauf.' },
+    'pr-rate': { t: 'Übungstempo', d: 'Langsamer anfangen, dann steigern. Die Tonhöhe bleibt gleich.' },
+    'pr-auto': { t: 'Langsam steigern', d: 'Erhöht das Tempo nach jeweils 2 Durchgängen um 10 %, bis 100 % erreicht sind.' },
+    'pr-end': { t: 'Üben beenden', d: 'Stoppt, beendet die Schleife und setzt das Tempo zurück auf 100 %.' }
   };
   HELP['line-auto'] = HELP['line-auto-seq'];
 
@@ -2586,7 +2944,7 @@
   var TIPS = {
     library: { t: 'Deine Songs', items: ['Tippe auf einen Song, um ihn zu öffnen. Mit „＋ Neu“ legst du einen an.', 'Über ⋯ an einem Song: duplizieren, als Text exportieren, löschen.', 'Die Songs liegen nur auf diesem Gerät – sichere ab und zu ein Backup (Mehr → Backup).'] },
     text: { t: 'So funktioniert „Text“', items: ['Schreib oder kopiere deinen Text hier rein. Jede Zeile = ein Takt.', 'Die Zahl links zählt die Silben der Zeile.', '[Hook] / [Part 1] als eigene Zeile = Überschrift · „/“ zwischen Wörtern = Atempause · „-“ allein = Pausentakt.', 'Fertig? Unten auf „Flow“ wechseln.'] },
-    'flow-view': { t: 'So liest du den Flow', items: ['Gleiche Farbe = gleicher Reimklang. „Reim A/B“ zeigt, welche Zeilenenden sich reimen.', 'Unter jeder Zeile liegt das Raster: 4 Schläge (1 2 3 4), dazwischen „e + a“. Die Silben in den Kästchen sind dein Flow.', 'Was angezeigt wird, stellst du unter „Anzeige“ ein.', 'Zum Ändern oben auf „Bearbeiten“ tippen.'] },
+    'flow-view': { t: 'So liest du den Flow', items: ['Gleiche Farbe = gleicher Reimklang. „Reim A/B“ zeigt, welche Zeilenenden sich reimen.', 'Unter jeder Zeile liegt das Raster: 4 Schläge (1 2 3 4), dazwischen „e + a“. Die Silben in den Kästchen sind dein Flow.', 'Was angezeigt wird, stellst du unter „Anzeige“ ein.', 'Üben: ⋯ an einer Zeile → „Flow dieser Zeile üben“ – der Flow-Klick tickt dir jede Silbe vor.', 'Zum Ändern oben auf „Bearbeiten“ tippen.'] },
     'flow-edit': { t: 'So setzt du Silben in den Takt', items: ['Silbe kurz gedrückt halten, bis sie sich anhebt – dann auf das Kästchen ziehen, auf dem du sie rappst. Loslassen = fertig.', 'Schneller für den Anfang: ⋯ an der Zeile → „Nacheinander setzen“, danach einzelne Silben zurechtziehen.', 'Gestrichelte Silben stehen noch nicht im Raster. Unten „Hierhin = raus“ nimmt eine Silbe wieder heraus.', 'Weitere Werkzeuge: Akzent (betonte Silben), Marker (eigene Farben), Atem (Atempausen).'] },
     beat: { t: 'So bringst du den Beat ins Raster', items: ['Lade deinen Beat – das Tempo wird automatisch erkannt.', 'Spiel ihn ab und tippe beim ersten starken Schlag auf „Takt 1 = jetzt“.', 'Schalte den Metronom-Klick ein: passt er zum Beat, stimmt alles. Sonst „10 ms früher/später“ oder „1 Schlag früher/später“.', 'Im Flow siehst du dann beim Abspielen, wo du gerade bist.'] }
   };
@@ -2609,6 +2967,7 @@
       case 'fNotes': S.cur.notes = t.value; touch(S.cur, { noRev: true }); break;
       case 'rate': T.rate = Number(t.value) / 100; tSetRate(T.rate); $('#rateVal').textContent = t.value + ' %'; break;
       case 'metroVol': S.settings.metroVol = Number(t.value); saveSettings(); break;
+      case 'flowVol': S.settings.flowVol = Number(t.value); saveSettings(); break;
       case 'rhymeQ': renderRhymes(); break;
     }
   });
