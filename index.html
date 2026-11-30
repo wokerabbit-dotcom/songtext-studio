@@ -2045,7 +2045,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
     h += '</div>';
     if (!L.grid) h += '<p class="muted" style="text-align:center">Raster ausgeblendet – unter „Anzeige“ wieder einschalten.</p>';
     v.innerHTML = h;
-    playheadState.line = -1; playheadState.cell = -1; playheadState.key = '';
+    playheadState.line = -1; playheadState.cell = -1; playheadState.key = ''; playheadState.q = null;
     updatePlayhead(true);
   }
 
@@ -2785,6 +2785,17 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
     if (T.bLoop && T.loop && raw >= T.loop.b) { var L = T.loop.b - T.loop.a; return T.loop.a + ((raw - T.loop.b) % L); }
     return raw;
   }
+  /** Bereits geplante, noch nicht erklungene Klicks abbrechen (bei Pause, Sprung, Neustart). */
+  function cancelScheduled() {
+    var now = T.ctx ? T.ctx.currentTime : 0;
+    (T.sched || []).forEach(function (x) { if (x.w > now) x.nodes.forEach(function (n) { try { n.stop(); } catch (e) {} }); });
+    T.sched = [];
+  }
+  function trackScheduled(w, nodes) {
+    if (!T.sched) T.sched = [];
+    T.sched.push({ w: w, nodes: nodes });
+    if (T.sched.length > 64) { var now = T.ctx.currentTime; T.sched = T.sched.filter(function (x) { return x.w > now - 0.2; }); }
+  }
   function bufStop() {
     if (!T.bsrc) return;
     T.bToken++;
@@ -2795,6 +2806,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
   function bufStart(pos) {
     var c = actx();
     bufStop();
+    cancelScheduled();
     if (!T.bGain) { T.bGain = c.createGain(); T.bGain.connect(c.destination); }
     T.bGain.gain.value = Math.max(0, S.settings.beatVol);
     var src = c.createBufferSource();
@@ -2834,7 +2846,8 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
       var L = T.loop.b - T.loop.a, iter = raw < T.loop.b ? 0 : Math.floor((raw - T.loop.b) / L) + 1;
       if (iter > T.lastIter) { T.lastIter = iter; onLoopWrap(); }
     }
-    var to = raw + 0.15, from = Math.max(T.schedRaw, raw - 0.02);
+    // 0,3 s voraus planen und Lücken nachholen statt überspringen (Handy kurz ausgelastet → kein verschluckter Klick)
+    var to = raw + 0.3, from = (raw - T.schedRaw > 1) ? raw - 0.02 : T.schedRaw;
     if (to <= from || !S.cur) return;
     var off = songOffset(), beat = songBarSec() / 4, ev = S.settings.flowClick ? flowEvents() : null;
     rawSegments(from, to).forEach(function (sg) {
@@ -2909,6 +2922,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
   }
   function tPause() {
     if (!T.playing) return;
+    cancelScheduled();
     if (T.hasBeat) {
       var pp = tPos();
       if (T.engine === 'buf') bufStop(); else { T.anchor = null; audioEl.pause(); }
@@ -2925,10 +2939,11 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
     t = clamp(t, 0, Math.max(0, tDuration() - 0.01));
     if (T.hasBeat) {
       T.bPos = t;
+      cancelScheduled();
       if (T.playing && T.engine === 'buf') bufStart(t);
       else { try { audioEl.currentTime = t; } catch (e) {} resetAnchor(); }
     }
-    else { T.vPos = t; if (T.ctx) T.vStart = T.ctx.currentTime; }
+    else { T.vPos = t; if (T.ctx) T.vStart = T.ctx.currentTime; cancelScheduled(); }
     T.lastBeat = beatIndexAt(t) - 1;
     resetFlowIdx(t);
     updatePlayhead(true);
@@ -3112,6 +3127,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
     g.gain.exponentialRampToValueAtTime(0.0001, when + 0.045);
     o.connect(g); g.connect(c.destination);
     o.start(when); o.stop(when + 0.06);
+    trackScheduled(when, [ns, o]);
     T.flowTicks++;
     T.clickLog.push({ k: 'f', w: when, a: accent }); if (T.clickLog.length > 400) T.clickLog.shift();
   }
@@ -3140,23 +3156,23 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
     if (S.settings.flowClick && T.ctx && S.cur) {
       var ev = flowEvents();
       if (T.flowKey !== flowEvCache.key) resetFlowIdx(now);
-      var la = (0.12 + Math.max(0, shift)) * T.rate, g2 = 0;
-      while (T.flowIdx < ev.length && g2++ < 24) {
+      var la = (0.3 + Math.max(0, shift)) * T.rate, g2 = 0;
+      while (T.flowIdx < ev.length && g2++ < 48) {
         var e = ev[T.flowIdx];
         if (e.t > now + la || e.t >= loopEnd) break;
-        if (e.t >= now - 0.03) flowTick(T.ctx.currentTime + Math.max(0, (e.t - now) / T.rate - shift), e.accent && S.settings.flowAccent);
+        if (e.t >= now - 0.25) flowTick(T.ctx.currentTime + Math.max(0, (e.t - now) / T.rate - shift), e.accent && S.settings.flowAccent);
         T.flowIdx++;
       }
     }
     if (S.settings.metronome && T.ctx && S.cur) {
       var beat = songBarSec() / 4, off = songOffset();
-      var look = (0.12 + Math.max(0, shift)) * T.rate;
+      var look = (0.3 + Math.max(0, shift)) * T.rate;
       if (T.lastBeat < beatIndexAt(now) - 2) T.lastBeat = beatIndexAt(now) - 1;
       var guard = 0;
-      while (guard++ < 8) {
+      while (guard++ < 12) {
         var nb = T.lastBeat + 1, bt = off + nb * beat;
         if (bt > now + look || bt >= loopEnd) break;
-        if (bt >= now - 0.03 && bt >= 0) click(T.ctx.currentTime + Math.max(0, (bt - now) / T.rate - shift), ((nb % 4) + 4) % 4 === 0);
+        if (bt >= now - 0.25 && bt >= 0) click(T.ctx.currentTime + Math.max(0, (bt - now) / T.rate - shift), ((nb % 4) + 4) % 4 === 0);
         T.lastBeat = nb;
       }
     }
@@ -3173,6 +3189,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
     g.gain.exponentialRampToValueAtTime(0.0001, when + 0.05);
     o.connect(g); g.connect(c.destination);
     o.start(when); o.stop(when + 0.06);
+    trackScheduled(when, [o]);
   }
   function frame() {
     rafId = null;
@@ -3200,6 +3217,10 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
     var loc = active ? currentLoc() : null;
     var line = loc ? loc.line : -1;
     var cell = (loc && line >= 0) ? Math.floor(loc.tick / C.cellTicks(S.cur.subdivision)) : -1;
+    // nur weiterrechnen, wenn ein neues Kästchen erreicht ist (spart Arbeit pro Bild → Klick-Planung bleibt ungestört)
+    var q = loc ? Math.floor(loc.barPos * C.TICKS / C.cellTicks(S.cur.subdivision)) : null;
+    if (!force && q !== null && q === playheadState.q) return;
+    playheadState.q = q;
     var ext = loc ? extNow(loc.barPos) : [];
     var key = line + ':' + cell + '|' + ext.join(',');
     if (!force && key === playheadState.key) return;
@@ -5153,7 +5174,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
   init();
 
   // Für Tests/Debugging
-  window.SongStudio = { S: S, T: T, actions: actions, openSong: openSong, getAn: getAn, tPos: tPos, tSeek: tSeek, flushSaves: flushSaves,
+  window.SongStudio = { S: S, T: T, actions: actions, openSong: openSong, getAn: getAn, tPos: tPos, tSeek: tSeek, flushSaves: flushSaves, flowTick: function (w, a) { flowTick(w, a); },
     calibState: function () { return CL; }, drawCalib: function () { drawCalib(); }, tSetRate: tSetRate };
 })();
 
