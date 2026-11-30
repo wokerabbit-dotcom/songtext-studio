@@ -429,3 +429,9 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
 .ftools .mbtn { width: 44px; }
 .ftools #undoBtn { margin-left: auto; }
 .seg.tools button { padding: 0 6px; }
+
+.syncpad { display: block; width: 100%; min-height: 150px; border-radius: 18px; border: 2px solid var(--acc);
+  background: color-mix(in srgb, var(--acc) 14%, var(--bg2)); font-size: 26px; font-weight: 900; color: var(--fg);
+  touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+.syncpad span { font-size: 15px; font-weight: 700; }
+.syncpad.hit { background: color-mix(in srgb, var(--acc) 45%, var(--bg2)); }

@@ -446,6 +446,12 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
 .ftools #undoBtn { margin-left: auto; }
 .seg.tools button { padding: 0 6px; }
 
+.syncpad { display: block; width: 100%; min-height: 150px; border-radius: 18px; border: 2px solid var(--acc);
+  background: color-mix(in srgb, var(--acc) 14%, var(--bg2)); font-size: 26px; font-weight: 900; color: var(--fg);
+  touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+.syncpad span { font-size: 15px; font-weight: 700; }
+.syncpad.hit { background: color-mix(in srgb, var(--acc) 45%, var(--bg2)); }
+
 </style>
 </head>
 <body>
@@ -1617,7 +1623,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
     lexicon: {}, lastExport: 0, shiftFollowing: true, wholeWord: false,
     metronome: false, metroVol: 0.6, preroll: true, follow: true, tapOffsetMs: 0,
     prompterSize: 34, sort: 'updated', demoDone: false, lastSong: null, introDone: false, tipsSeen: {},
-    flowClick: false, flowVol: 0.7, flowAccent: true, playFromCue: true, beatVol: 1, clickAdjMs: 0, autoLatency: true
+    flowClick: false, flowVol: 0.7, flowAccent: true, playFromCue: true, beatVol: 1, clickAdjMs: 0, autoLatency: true, visAdjMs: 0
   };
   var S = {
     songs: [], settings: deep(DEFAULT_SETTINGS), cur: null, view: 'library',
@@ -2423,6 +2429,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
     $('#sheet').setAttribute('aria-hidden', 'false');
   }
   function closeSheet() {
+    if (sheetKind === 'sync' && ST) { S.settings.metronome = ST.prevMetro; ST = null; }
     sheetKind = '';
     $('#sheetBody').style.maxHeight = '';
     $('#sheet').classList.add('hidden');
@@ -2529,6 +2536,71 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
       return '<button data-act="' + act + '" data-v="' + r + '" class="' + (Math.abs(T.rate * 100 - r) < 1 ? 'on' : '') + '">' + r + ' %</button>';
     }).join('') + '</div>';
   }
+  function syncSectionHtml() {
+    var v = S.settings.visAdjMs || 0, auto = Math.round(outLatAuto() * 1000);
+    return '<label class="f" style="margin-top:12px" data-help="vis-sync">Leuchtet die Anzeige früher oder später als der Klick?</label>' +
+      '<div class="row"><button class="btn sm pri" data-act="sync-test">🎯 Mittipp-Test</button>' +
+      '<button class="btn sm" data-act="vis-adj" data-v="-10">Anzeige früher</button><b class="adjval">' + (v > 0 ? '+' : '') + v + ' ms</b>' +
+      '<button class="btn sm" data-act="vis-adj" data-v="10">Anzeige später</button></div>' +
+      '<p class="muted small">Die Anzeige wartet automatisch die Ton-Verzögerung deines Geräts ab' + (auto ? ' (gemeldet: ' + auto + ' ms)' : '') +
+      '. Mit Bluetooth-Kopfhörern stimmt diese Meldung oft nicht – dann einmal den Mittipp-Test machen. Der Wert wird für dieses Gerät gespeichert.</p>';
+  }
+  // ---------------------------------------------------------------- Mittipp-Test: echte Ton-Verzögerung messen
+  var ST = null;
+  function openSyncTest() {
+    if (!S.cur) return;
+    var c = actx();
+    if (!c) return;
+    ST = { diffs: [], prevMetro: S.settings.metronome };
+    S.settings.metronome = true;
+    if (!T.playing) tPlay(Math.max(0, songOffset()));
+    $('#toast').classList.remove('on');
+    openSheet(syncTestHtml(), 'sync');
+    var pad = $('#syncPad');
+    if (pad) pad.addEventListener('pointerdown', function (e) { e.preventDefault(); syncTap(e); });
+  }
+  function syncTestHtml() {
+    return '<h3>🎯 Mittipp-Test</h3><p class="muted">Tippe 8-mal genau dann auf die Fläche, wenn du einen Klick <b>hörst</b> – nicht, wenn du ihn erwartest. Die App misst daraus, wie stark dein Gerät (oder Bluetooth) den Ton verzögert, und richtet Anzeige und Tippen danach aus.</p>' +
+      '<button class="pad syncpad" id="syncPad">TIPP<br><span id="syncCount">0 / 8</span></button>' +
+      '<div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn" data-act="sync-cancel">Abbrechen</button></div>';
+  }
+  function syncTap(e) {
+    if (!ST || !T.ctx || !T.playing) return;
+    var c = T.ctx, now = c.currentTime, mapped = false;
+    if (c.getOutputTimestamp && e && e.timeStamp) {
+      // Tippzeit in die Audio-Uhr umrechnen – und zwar in die gerade HÖRBARE Zeit (contextTime der Ausgabe).
+      // Die vom Browser gemeldete Verzögerung steckt darin schon; gemessen wird nur, was darüber hinausgeht.
+      var ts = c.getOutputTimestamp();
+      if (ts && ts.performanceTime) { now = ts.contextTime + (e.timeStamp - ts.performanceTime) / 1000; mapped = true; }
+    }
+    ST.mapped = mapped;
+    // zuletzt geplanter Klick vor dem Tippen (bis 80 ms zu früh getippt wird toleriert)
+    var w = null;
+    T.clickLog.forEach(function (x) { if (x.k === 'm' && x.w <= now + 0.08 && (w === null || x.w > w)) w = x.w; });
+    if (w === null) return;
+    var d = now - w;
+    if (d > songBarSec() / 4 * 0.95) return;
+    ST.diffs.push(d);
+    var pad = $('#syncPad'); if (pad) { pad.classList.add('hit'); setTimeout(function () { pad.classList.remove('hit'); }, 90); }
+    var cnt = $('#syncCount'); if (cnt) cnt.textContent = ST.diffs.length + ' / 8';
+    vib(5);
+    if (ST.diffs.length >= 8) finishSyncTest();
+  }
+  function finishSyncTest() {
+    var d = ST.diffs.slice().sort(function (a, b) { return a - b; });
+    var med = (d[3] + d[4]) / 2;
+    // gesamte Verzögerung = gemeldeter Anteil + Korrektur
+    var adj = Math.round((ST.mapped ? med : med - lagAutoPart()) * 1000);
+    var total = Math.round(lagAutoPart() * 1000) + adj;
+    S.settings.visAdjMs = clamp(adj, -300, 900);
+    S.settings.metronome = ST.prevMetro;
+    ST = null;
+    saveSettings();
+    closeSheet();
+    toast('Gemessen: ' + total + ' ms Ton-Verzögerung – Anzeige ist jetzt darauf abgestimmt');
+    if (S.view === 'beat') renderBeat();
+    updatePlayhead(true);
+  }
   function clickAdjHtml() {
     var v = S.settings.clickAdjMs || 0;
     var auto = T.ctx ? Math.round((T.ctx.outputLatency || T.ctx.baseLatency || 0) * 1000) : 0;
@@ -2547,7 +2619,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
       '<div class="klick-row">' + tg2('flow-click-toggle', st.flowClick, '◆ Flow-Klick', 'flow-click') + '<span class="muted small">jede Silbe, die im Raster steht</span></div>' +
       '<input type="range" id="flowVol" min="0" max="1" step="0.05" value="' + st.flowVol + '" data-help="flow-vol">' +
       '<div class="row" style="margin-top:6px">' + tg2('flow-accent-toggle', st.flowAccent, 'Betonte Silben lauter', 'flow-accent') + '</div>' +
-      clickAdjHtml() +
+      syncSectionHtml() + clickAdjHtml() +
       '<p class="muted small">Der Flow-Klick „tickt dir dein Flowmuster vor“: Er klingt wie ein Holzblock, das Metronom wie ein Piepen. Gestrichelte Silben (noch nicht im Raster) ticken nicht.</p>' +
       '<div class="row" style="justify-content:flex-end"><button class="btn pri" data-act="sheet-close">Fertig</button></div>';
   }
@@ -2685,11 +2757,22 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
     return lat - (S.settings.clickAdjMs || 0) / 1000;
   }
   /** Wie lange es dauert, bis ein geplanter Ton hörbar ist (für Tippen auf Gehörtes). */
-  function audioLag() {
+  /** Vom Browser gemeldete Ausgabeverzögerung des AudioContext (s). */
+  function outLatAuto() { return T.ctx ? (T.ctx.outputLatency || 0) + (T.ctx.baseLatency || 0) : 0; }
+  /** Automatischer Anteil: Klänge aus dem AudioContext werden um outLatAuto später hörbar. */
+  function lagAutoPart() {
     if (!T.ctx || !T.playing) return 0;
-    if (bufActive()) return (T.ctx.outputLatency || 0) + (T.ctx.baseLatency || 0);
-    return T.hasBeat ? Math.max(0, clickShift()) : 0;
+    if (bufActive() || !T.hasBeat || T.beatGain) return outLatAuto();
+    return 0;   // audio-Element: currentTime entspricht bereits dem Hörbaren
   }
+  /** Zeit zwischen „geplant“ und „hörbar“ (s) – inkl. gemessener Gerätekorrektur (Mittipp-Test). */
+  function hearLag() {
+    if (!T.playing) return 0;
+    return Math.max(0, lagAutoPart() + (S.settings.visAdjMs || 0) / 1000);
+  }
+  /** Position für die Anzeige: so, wie man sie gerade hört (nicht, wie sie geplant ist). */
+  function visPos() { return T.playing ? Math.max(0, tPos() - hearLag()) : tPos(); }
+  function audioLag() { return hearLag(); }
 
   // ---------------------------------------------------------------- Beat über die Audio-Uhr (AudioBuffer)
   /* Bei 100 % Tempo spielt der Beat als AudioBuffer im selben AudioContext wie Metronom und Flow-Klick.
@@ -3068,7 +3151,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
   var playheadState = { line: -1, cell: -1, key: '' };
   function currentLoc() {
     if (!S.cur) return null;
-    var barPos = (tPos() - songOffset()) / songBarSec();
+    var barPos = (visPos() - songOffset()) / songBarSec();
     var loc = C.locate(barPos, getAn().tl);
     if (loc) loc.barPos = barPos;
     return loc || { line: -1, tick: 0, barPos: barPos };
@@ -3124,7 +3207,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
     } else card.scrollIntoView({ block: 'center', behavior: smooth ? 'smooth' : 'auto' });
   }
   function posText() {
-    var t = tPos();
+    var t = visPos();
     if (!S.cur) return fmtTime(t);
     var barPos = (t - songOffset()) / songBarSec();
     if (barPos < 0) return fmtTime(t) + ' · Vorlauf';
@@ -3231,7 +3314,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
       '<input type="range" id="metroVol" min="0" max="1" step="0.05" value="' + S.settings.metroVol + '" data-help="metro-vol">' +
       '<label class="f" style="margin-top:8px" data-help="flow-vol">Lautstärke Flow-Klick</label>' +
       '<input type="range" id="flowVol" min="0" max="1" step="0.05" value="' + S.settings.flowVol + '" data-help="flow-vol">' +
-      '<div style="margin-top:10px">' + beatVolSeg() + '</div>' + clickAdjHtml() +
+      '<div style="margin-top:10px">' + beatVolSeg() + '</div>' + syncSectionHtml() + clickAdjHtml() +
       '<hr class="sep"><label class="f" data-help="cue-flag">Startpunkt: ' + esc(cueLabel()) + '</label><div class="row">' +
       '<button class="btn sm" data-act="cue-set">⚑ Startpunkt = hier</button>' + (hasCue() ? '<button class="btn sm" data-act="cue-go">Zum Startpunkt</button><button class="btn sm danger" data-act="cue-clear">Entfernen</button>' : '') +
       '<button class="toggle' + (S.settings.playFromCue ? ' on' : '') + '" data-act="play-from-cue-toggle" data-help="play-from-cue">▶ startet am Startpunkt</button>' +
@@ -3324,7 +3407,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
     }
     if (dur) {
       ctx2.fillStyle = styles.getPropertyValue('--acc');
-      ctx2.fillRect(Math.round(tPos() / dur * W) - dpr, 0, 2 * dpr, H);
+      ctx2.fillRect(Math.round(visPos() / dur * W) - dpr, 0, 2 * dpr, H);
     }
   }
 
@@ -3558,7 +3641,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
     g.fillStyle = '#fff'; g.textAlign = 'center'; g.font = 'bold ' + (12 * dpr) + 'px sans-serif';
     g.fillText('↔', lx, H - 11 * dpr); g.textAlign = 'left';
     if (T.playing) {
-      var px = X(tPos());
+      var px = X(visPos());
       if (px >= 0 && px <= W) { g.fillStyle = col('--now'); g.fillRect(px, 0, 2 * dpr, H); }
     }
     var o = $('#clOff'); if (o) o.textContent = Math.round(off * 1000) + ' ms';
@@ -3736,7 +3819,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
   function updatePrompter() {
     var loc = currentLoc();
     // aktuelle Silbe: die zuletzt erreichte gesetzte Silbe im ganzen Song (auch im Auftakt/Überhang)
-    var now = tPos(), ev = flowEvents(), lo = 0, hi = ev.length;
+    var now = visPos(), ev = flowEvents(), lo = 0, hi = ev.length;
     while (lo < hi) { var mid = (lo + hi) >> 1; if (ev[mid].t <= now + 0.01) lo = mid + 1; else hi = mid; }
     var e = lo > 0 ? ev[lo - 1] : null;
     if (e && now - e.t > songBarSec()) e = null;
@@ -4190,6 +4273,13 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
       tPlay(Math.max(0, calibLineT() - (CL.mode === 'one' ? 1.2 : 2 * songBarSec())));
       renderCalib();
     },
+    'sync-test': function () { closeSheet(); openSyncTest(); },
+    'sync-cancel': function () { if (ST) { S.settings.metronome = ST.prevMetro; ST = null; } closeSheet(); },
+    'vis-adj': function (el) {
+      S.settings.visAdjMs = clamp((S.settings.visAdjMs || 0) + Number(el.dataset.v), -300, 900); saveSettings();
+      rerenderSheet(); if (S.view === 'beat') renderBeat(); updatePlayhead(true);
+      toast('Anzeige: ' + (S.settings.visAdjMs > 0 ? '+' : '') + S.settings.visAdjMs + ' ms');
+    },
     'click-adj': function (el) {
       S.settings.clickAdjMs = clamp((S.settings.clickAdjMs || 0) + Number(el.dataset.v), -300, 300); saveSettings();
       rerenderSheet(); if (S.view === 'beat') renderBeat();
@@ -4461,6 +4551,9 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
     'calib-back': { t: 'Zurück zu Takt 1', d: 'Zurück zum ersten Schritt.' },
     'calib-bar': { t: 'Anderer Takt', d: 'Wählt einen früheren oder späteren Takt zum Ausrichten. Je weiter hinten, desto genauer wird das Tempo.' },
     '#calibCanvas': { t: 'Vergrößerte Wellenform', d: 'Die Ausschläge sind die Schläge im Beat. Tippe oder zieh irgendwo, um die rote Linie dorthin zu setzen. Orange Linien = Taktanfänge, dünne = Schläge.' },
+    'sync-test': { t: 'Mittipp-Test', d: 'Spielt den Klick ab, du tippst 8-mal auf das, was du hörst. Daraus misst die App die echte Ton-Verzögerung deines Geräts (z. B. Bluetooth) und lässt Raster, Uhr und Karaoke genau dann aufleuchten, wenn du den Ton hörst. Wird pro Gerät gespeichert.' },
+    'vis-adj': { t: 'Anzeige früher/später', d: 'Feinjustierung: Leuchtet das Raster vor dem Klick auf, „Anzeige später“ tippen – leuchtet es danach auf, „Anzeige früher“. Ändert nur die Anzeige (und Tippen), nicht den Ton.' },
+    'vis-sync': { t: 'Anzeige und Ton', d: 'Handys geben Ton mit Verzögerung aus, mit Bluetooth oft 0,2–0,4 s. Die App verzögert die Anzeige automatisch passend; stimmt es nicht, hilft der Mittipp-Test.' },
     'click-adj': { t: 'Klick-Ausgleich', d: 'Nur für verlangsamte Wiedergabe (unter 100 %): Verschiebt den hörbaren Klick, nicht das Raster. Bei 100 % sind Beat und Klick immer synchron, weil beide über dieselbe Audio-Uhr laufen.' },
     'auto-latency': { t: 'Gerät automatisch', d: 'Gleicht die vom Browser gemeldete Audio-Verzögerung automatisch aus.' },
     'offset': { t: 'Beginn von Takt 1', d: 'Wo im Beat Takt 1 beginnt, in Millisekunden. Dieser Wert bestimmt das Raster und den Klick. Am genauesten setzt du ihn mit der Lupe.' },
