@@ -1,0 +1,65 @@
+# Songtext-Studio
+
+Eine Web-App für Songtexte, die komplett im Browser läuft: Silben zählen, den Flow im Takt-Raster
+festlegen, Reime, Vokalklänge und Betonungen farbig sehen und einen Beat (MP3/WAV) synchron mitlaufen
+lassen. Optimiert fürs Handy, läuft offline. **Deine Texte und Beats verlassen nie dein Gerät.**
+
+**App öffnen:** https://wokerabbit-dotcom.github.io/songtext-studio/
+
+## Auf dem Handy installieren
+
+- **iPhone (Safari):** Seite öffnen → Teilen → „Zum Home-Bildschirm“.
+- **Android (Chrome):** Seite öffnen → Menü ⋮ → „App installieren“ / „Zum Startbildschirm“.
+
+Danach startet sie wie eine App und funktioniert auch ohne Internet.
+
+## Funktionen
+
+| Bereich | Was geht |
+|---|---|
+| **Bibliothek** | Suche über Titel, Text und Tags, Status (Idee/Entwurf/Fertig), Tag-Filter, Sortierung, Duplizieren, Papierkorb mit Wiederherstellen |
+| **Text** | Reinkopieren oder schreiben, Silbenzahl live neben jeder Zeile, Abschnitte mit `[Hook]`, `[Part 1]` …, `-` als Pausentakt, Notizzettel pro Song |
+| **Flow** | Jede Zeile = ein Takt (pro Zeile auf 1–4 Takte änderbar). Raster in **8tel, 16tel, 32tel** oder Triolen (8T/16T). Leeres Feld antippen setzt die nächste Silbe; Silbe antippen und Feld antippen verschiebt sie. Dazu automatisch setzen, über den Takt strecken, Rückgängig |
+| **Ebenen** (einzeln schaltbar) | Silbenzahl · Raster · Zählzeiten · **Reime** (automatisch, auch mehrsilbig, plus Reimschema A/B/C) · **Vokalklänge** (automatisch) · **Betonungen** (manuell, mit Vorschlag) · **6 freie Markerfarben** (jede einzeln ein-/ausblendbar) |
+| **Beat** | MP3/WAV (auch m4a/ogg/flac) laden, Wellenform, BPM-Erkennung, Tap-Tempo, „Takt 1 = jetzt“, Feinjustierung in ms, Intro-Takte, Wiedergabetempo 50–125 % ohne Tonhöhenänderung, Metronom (auch ohne Beat), Zeilen-Loop. Im Flow läuft die aktuelle Zeile und das aktuelle Feld live mit |
+| **Tap-Aufnahme** | Beat läuft, du tippst bei jeder Silbe, und die App setzt sie automatisch quantisiert ins Raster |
+| **Teleprompter** | Großer Text, aktuelle Zeile synchron zum Beat, Bildschirm bleibt an |
+| **Mehr** | Statistik (Silben pro Takt, Silben pro Sekunde, Reimdichte, Wortschatz, Dichte-Verlauf), Reimfinder aus deinen eigenen Texten, Versionen (automatische Schnappschüsse), Backup-Export/-Import, persönliches Silben-Wörterbuch, helles/dunkles Design, Druckansicht/PDF |
+
+## Backup – wichtig
+
+Die Songs liegen im Speicher **dieses Browsers auf diesem Gerät** (IndexedDB). Es gibt keinen Server und
+keine Synchronisierung. Deshalb:
+
+- Unter **Mehr → Backup** regelmäßig exportieren (optional mit Beats) und die Datei z. B. in iCloud oder
+  Google Drive ablegen. Die App erinnert dich nach 14 Tagen.
+- Auf einem anderen Gerät: **Backup importieren** und dann „Zusammenführen“ (neuere Fassung gewinnt) oder
+  „Alles ersetzen“ wählen.
+- iPhone: Safari löscht Website-Daten nach 7 Tagen ohne Besuch. Als App auf dem Home-Bildschirm passiert
+  das nicht.
+
+## Lokal ohne Internet nutzen
+
+`index.html` herunterladen und per Doppelklick im Browser öffnen. Das klappt am Laptop. Die Installation
+als App und der Offline-Cache funktionieren nur über die https-Adresse.
+
+## Entwicklung
+
+Der Quellcode liegt in `src/`, die ausgelieferte `index.html` wird daraus gebaut (alles in einer Datei, ohne
+Abhängigkeiten):
+
+```bash
+python3 build.py      # src/ → index.html + sw.js
+node test_core.mjs    # Tests der Kernlogik (Silben, Reime, Raster, BPM)
+```
+
+| Datei | Inhalt |
+|---|---|
+| `src/core.js` | Kernlogik ohne DOM: Silbentrennung, Vokalklassen, Betonung, Reimerkennung, Raster (96 Ticks pro Takt), Zeitachse, Abgleich beim Bearbeiten, BPM-Erkennung |
+| `src/app.js` | Oberfläche, Speicher (IndexedDB), Player, Tap-Aufnahme, Export/Import |
+| `src/app.css` | Gestaltung (mobile first, dunkel/hell) |
+| `src/shell.html` | HTML-Gerüst mit Platzhaltern |
+| `src/sw.js` | Service Worker (Offline-Cache) |
+
+Die Silbentrennung ist eine Heuristik für Deutsch, ergänzt um gängige englische Rap-Wörter. Wenn sie
+falsch liegt: im Flow die Silbe antippen → „Silben“ → korrigieren. Die Korrektur gilt dann für alle Songs.

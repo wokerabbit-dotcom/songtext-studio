@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="de" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#121419">
+<meta name="description" content="Songtexte analysieren: Silben zählen, Flow im Takt-Raster festlegen, Reime und Betonungen markieren, Beat synchron mitlaufen lassen.">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Songtext">
+<title>Songtext-Studio</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<style>
+/*@@CSS@@*/
+</style>
+</head>
+<body>
+<header class="top">
+  <button class="brand" data-act="nav" data-view="library" aria-label="Bibliothek">
+    <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3" fill="currentColor"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4M8 22h8" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></svg>
+  </button>
+  <div class="ttl" id="topTitle">Songtext-Studio</div>
+  <span id="saveState" class="save" title="Speicherstatus"></span>
+</header>
+
+<main id="main">
+  <section id="v-library" class="view" data-view="library"></section>
+  <section id="v-text" class="view" data-view="text"></section>
+  <section id="v-flow" class="view" data-view="flow"></section>
+  <section id="v-beat" class="view" data-view="beat"></section>
+  <section id="v-more" class="view" data-view="more"></section>
+</main>
+
+<div id="selbar" class="selbar hidden" role="toolbar" aria-label="Ausgewählte Silbe"></div>
+<div id="mini" class="mini hidden" role="toolbar" aria-label="Wiedergabe"></div>
+
+<nav class="nav" aria-label="Bereiche">
+  <button data-act="nav" data-view="library"><span class="ni">☰</span><span class="nl">Bibliothek</span></button>
+  <button data-act="nav" data-view="text"><span class="ni">✎</span><span class="nl">Text</span></button>
+  <button data-act="nav" data-view="flow"><span class="ni">▦</span><span class="nl">Flow</span></button>
+  <button data-act="nav" data-view="beat"><span class="ni">♫</span><span class="nl">Beat</span></button>
+  <button data-act="nav" data-view="more"><span class="ni">⋯</span><span class="nl">Mehr</span></button>
+</nav>
+
+<div id="sheet" class="sheet hidden" aria-hidden="true">
+  <div class="sheet-bg" data-act="sheet-close"></div>
+  <div class="sheet-body" id="sheetBody" role="dialog" aria-modal="true"></div>
+</div>
+<div id="prompter" class="prompter hidden"></div>
+<div id="tapper" class="tapper hidden"></div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<input type="file" id="fileAudio" accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg,.flac" hidden>
+<input type="file" id="fileImport" accept="application/json,.json" hidden>
+
+<script id="core">
+/*@@CORE@@*/
+</script>
+<script id="app">
+/*@@APP@@*/
+</script>
+</body>
+</html>
