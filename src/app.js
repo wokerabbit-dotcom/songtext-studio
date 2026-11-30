@@ -163,7 +163,7 @@
     lexicon: {}, lastExport: 0, shiftFollowing: true, wholeWord: false,
     metronome: false, metroVol: 0.6, preroll: true, follow: true, tapOffsetMs: 0,
     prompterSize: 34, sort: 'updated', demoDone: false, lastSong: null, introDone: false, tipsSeen: {},
-    flowClick: false, flowVol: 0.7, flowAccent: true, playFromCue: true, beatVol: 1, clickAdjMs: 0, autoLatency: true, visAdjMs: 0, syncV2: true
+    flowClick: false, flowVol: 0.8, flowAccent: true, playFromCue: true, beatVol: 1, clickAdjMs: 0, autoLatency: true, visAdjMs: 0, syncV2: true
   };
   var S = {
     songs: [], settings: deep(DEFAULT_SETTINGS), cur: null, view: 'library',
@@ -1617,18 +1617,34 @@
     T.flowKey = flowEvCache.key;
   }
   /** Holzblock-artiger Klick – klingt bewusst anders als das Metronom (Rechteck). */
+  /**
+   * Flow-Klick: kurzer, heller Holzblock-Anschlag (gefiltertes Rauschen) plus kurzer Ton.
+   * Der Anschlag setzt sich gegen Hi-Hats durch; betonte Silben sind nur etwas lauter und höher,
+   * damit auch unbetonte direkt nach betonten (z. B. zwei 16tel) deutlich hörbar bleiben.
+   */
   function flowTick(when, accent) {
-    var c = T.ctx, o = c.createOscillator(), g = c.createGain();
-    o.type = 'sine';
-    var f = accent ? 2100 : 1500;
+    var c = T.ctx, vol = S.settings.flowVol * (accent ? 1 : 0.78);
+    if (!T.noiseBuf || T.noiseBuf.sampleRate !== c.sampleRate) {
+      var len = Math.round(c.sampleRate * 0.025), nb = c.createBuffer(1, len, c.sampleRate), d = nb.getChannelData(0);
+      for (var i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 4);
+      T.noiseBuf = nb;
+    }
+    var ns = c.createBufferSource(), bp = c.createBiquadFilter(), ng = c.createGain();
+    ns.buffer = T.noiseBuf;
+    bp.type = 'bandpass'; bp.frequency.value = accent ? 3400 : 2800; bp.Q.value = 1.4;
+    ng.gain.value = vol * 1.1;
+    ns.connect(bp); bp.connect(ng); ng.connect(c.destination);
+    ns.start(when);
+    var o = c.createOscillator(), g = c.createGain();
+    o.type = 'triangle';
+    var f = accent ? 2000 : 1650;
     o.frequency.setValueAtTime(f, when);
-    o.frequency.exponentialRampToValueAtTime(f * 0.55, when + 0.04);
-    var vol = S.settings.flowVol * (accent ? 0.95 : 0.5);
+    o.frequency.exponentialRampToValueAtTime(f * 0.6, when + 0.03);
     g.gain.setValueAtTime(0.0001, when);
-    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol), when + 0.003);
-    g.gain.exponentialRampToValueAtTime(0.0001, when + 0.07);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol * 0.7), when + 0.002);
+    g.gain.exponentialRampToValueAtTime(0.0001, when + 0.045);
     o.connect(g); g.connect(c.destination);
-    o.start(when); o.stop(when + 0.08);
+    o.start(when); o.stop(when + 0.06);
     T.flowTicks++;
     T.clickLog.push({ k: 'f', w: when, a: accent }); if (T.clickLog.length > 400) T.clickLog.shift();
   }
