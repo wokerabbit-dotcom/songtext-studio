@@ -2628,7 +2628,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
     return '<h3>Wiedergabe</h3><div class="kv" style="margin-bottom:10px">' +
       '<span>Startpunkt</span><b>' + esc(cueLabel()) + '</b><span>Schleife</span><b>' + esc(loopLabel()) + '</b>' +
       '<span>Geschwindigkeit</span><b>' + Math.round(T.rate * 100) + ' %</b></div>' +
-      '<div class="row"><button class="btn" data-act="cue-set">⚑ Startpunkt = hier</button>' +
+      '<div class="row"><button class="btn" data-act="cue-set">⚑ Startpunkt = ' + esc(cueHereLabel()) + (S.sel ? ' (ausgewählte Zeile)' : ' (aktuelle Stelle)') + '</button>' +
       (hasCue() ? '<button class="btn" data-act="cue-go">Zum Startpunkt</button><button class="btn danger" data-act="cue-clear">Entfernen</button>' : '') + '</div>' +
       '<div class="row" style="margin-top:8px">' + tg2('play-from-cue-toggle', st.playFromCue, '▶ startet immer am Startpunkt', 'play-from-cue') + '</div>' +
       '<hr class="sep"><div class="row"><button class="btn" data-act="back15">↺ 15 s zurück</button><button class="btn" data-act="seek-bar" data-v="-1" data-help="seek-back">⏮ 1 Takt</button><button class="btn" data-act="seek-bar" data-v="1" data-help="seek-fwd">1 Takt ⏭</button></div>' +
@@ -2998,21 +2998,42 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
     var barPos = (S.cur.cue - songOffset()) / songBarSec();
     return (barPos >= -0.001 ? 'Takt ' + (Math.floor(barPos + 1e-6) + 1) + ' · ' : '') + fmtTime(S.cur.cue);
   }
+  function cueBar() {
+    if (!hasCue()) return null;
+    var barPos = (S.cur.cue - songOffset()) / songBarSec();
+    return barPos >= -0.001 ? Math.floor(barPos + 1e-6) + 1 : null;
+  }
   function setCue(t) {
     S.cur.cue = Math.max(0, t);
     touch(S.cur, { noRev: true });
-    toast('Startpunkt: ' + cueLabel());
+    // Wer einen Startpunkt setzt, will dort auch starten
+    if (!S.settings.playFromCue) { S.settings.playFromCue = true; saveSettings(); }
+    var bar = cueBar();
+    toast('Startpunkt: ' + cueLabel() + (S.settings.preroll && bar ? ' – ▶ beginnt mit 1 Takt Vorlauf' : ''));
     if (S.view === 'flow') renderFlow();
     if (S.view === 'beat') renderBeat();
+    renderMini();
   }
-  /** Startpunkt auf den Anfang des laufenden Takts setzen (vor Takt 1: genau die aktuelle Zeit). */
-  function cueFromNow() {
-    var t = tPos(), barPos = (t - songOffset()) / songBarSec();
-    setCue(barPos >= 0 ? songOffset() + Math.floor(barPos + 1e-6) * songBarSec() : t);
+  /** Ziel für „Startpunkt = hier“: ausgewählte Zeile, sonst der gerade hörbare Takt. */
+  function cueHereTime() {
+    if (S.sel && S.view === 'flow') return lineStartSec(S.sel.line);
+    var t = visPos(), barPos = (t - songOffset()) / songBarSec();
+    return barPos >= 0 ? songOffset() + Math.floor(barPos + 1e-6) * songBarSec() : t;
   }
+  function cueHereLabel() {
+    var t = cueHereTime(), barPos = (t - songOffset()) / songBarSec();
+    return barPos >= -0.001 ? 'Takt ' + (Math.floor(barPos + 1e-6) + 1) : fmtTime(t);
+  }
+  function cueFromNow() { setCue(cueHereTime()); }
   function playPressed() {
     if (T.playing) { tPause(); return; }
-    if (hasCue() && S.settings.playFromCue) { tPlay(Math.max(0, S.cur.cue - (S.settings.preroll ? songBarSec() : 0))); return; }
+    if (hasCue() && S.settings.playFromCue) {
+      var from = Math.max(0, S.cur.cue - (S.settings.preroll ? songBarSec() : 0));
+      // eine Schleife, in der der Startpunkt nicht liegt, würde die Wiedergabe zurückziehen → beenden
+      if (T.loop && (S.cur.cue < T.loop.a - 0.001 || S.cur.cue >= T.loop.b - 0.001)) { clearLoop(); toast('Schleife beendet – Wiedergabe startet am Startpunkt'); }
+      tPlay(from);
+      return;
+    }
     tPlay();
   }
   function applyBeatVol() {
@@ -3209,6 +3230,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
   function posText() {
     var t = visPos();
     if (!S.cur) return fmtTime(t);
+    if (!T.playing && hasCue() && S.settings.playFromCue && cueBar()) return '▶ ab Takt ' + cueBar() + (S.settings.preroll ? ' (mit Vorlauf)' : '');
     var barPos = (t - songOffset()) / songBarSec();
     if (barPos < 0) return fmtTime(t) + ' · Vorlauf';
     var bar = Math.floor(barPos) + 1, beat = Math.floor((barPos % 1) * 4) + 1;
@@ -3316,7 +3338,7 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
       '<input type="range" id="flowVol" min="0" max="1" step="0.05" value="' + S.settings.flowVol + '" data-help="flow-vol">' +
       '<div style="margin-top:10px">' + beatVolSeg() + '</div>' + syncSectionHtml() + clickAdjHtml() +
       '<hr class="sep"><label class="f" data-help="cue-flag">Startpunkt: ' + esc(cueLabel()) + '</label><div class="row">' +
-      '<button class="btn sm" data-act="cue-set">⚑ Startpunkt = hier</button>' + (hasCue() ? '<button class="btn sm" data-act="cue-go">Zum Startpunkt</button><button class="btn sm danger" data-act="cue-clear">Entfernen</button>' : '') +
+      '<button class="btn sm" data-act="cue-set">⚑ Startpunkt = ' + esc(cueHereLabel()) + '</button>' + (hasCue() ? '<button class="btn sm" data-act="cue-go">Zum Startpunkt</button><button class="btn sm danger" data-act="cue-clear">Entfernen</button>' : '') +
       '<button class="toggle' + (S.settings.playFromCue ? ' on' : '') + '" data-act="play-from-cue-toggle" data-help="play-from-cue">▶ startet am Startpunkt</button>' +
       '<button class="btn sm" data-act="back15">↺ 15 s zurück</button></div></div>';
     v.innerHTML = h;
@@ -4598,11 +4620,11 @@ body.dragging .selbar, body.dragging .mini { visibility: hidden; }
     'flow-vol': { t: 'Lautstärke Flow-Klick', d: 'Wie laut der Flow-Klick ist.' },
     '#flowVol': { t: 'Lautstärke Flow-Klick', d: 'Wie laut der Flow-Klick ist.' },
     'play-from-cue': { t: 'Immer am Startpunkt starten', d: 'Ist das an, startet ▶ immer am Startpunkt (mit Vorlauf, falls eingeschaltet) – egal, wo du vorher angehalten hast.' },
-    'cue-set': { t: 'Startpunkt setzen', d: 'Setzt den Startpunkt an den Anfang des Takts, in dem die Wiedergabe gerade steht.' },
+    'cue-set': { t: 'Startpunkt setzen', d: 'Setzt den Startpunkt auf die ausgewählte Zeile – oder, wenn keine ausgewählt ist, auf den Takt, den du gerade hörst. Am einfachsten geht es über ⋯ an einer Zeile → „Startpunkt hier setzen“.' },
     'cue-line': { t: 'Startpunkt hier', d: 'Setzt den Startpunkt an den Anfang dieser Zeile. ▶ startet dann immer hier.' },
     'cue-go': { t: 'Zum Startpunkt', d: 'Springt zum Startpunkt, ohne abzuspielen.' },
     'cue-clear': { t: 'Startpunkt entfernen', d: 'Danach spielt ▶ wieder dort weiter, wo du angehalten hast.' },
-    'cue-flag': { t: 'Startpunkt', d: 'Hier startet die Wiedergabe, wenn du ▶ drückst. Ändern: ⋯ an einer Zeile → „Startpunkt hier setzen“ oder ⋯ Mehr im Player.' },
+    'cue-flag': { t: 'Startpunkt', d: 'Hier startet die Wiedergabe, wenn du ▶ drückst (mit „1 Takt Vorlauf“ einen Takt davor). Ändern: ⋯ an einer Zeile → „Startpunkt hier setzen“ oder ⋯ Mehr im Player.' },
     'beat-vol': { t: 'Beat-Lautstärke', d: 'Normal, leise oder stumm. Stumm + Flow-Klick = du hörst nur dein Flowmuster.' },
     'rate-set': { t: 'Geschwindigkeit', d: 'Spielt Beat und Klicks langsamer ab, ohne dass sich die Tonhöhe ändert.' },
     'loop-from': { t: 'Schleife ab hier', d: 'Merkt sich diese Zeile als Anfang einer Schleife. Danach ⋯ an der letzten Zeile → „Schleife bis hier“.' },
