@@ -294,14 +294,61 @@
   }
 
   // ================================================================ Navigation
-  function go(view) {
+  function go(view, opts) {
+    var back = opts && opts.back;
+    if (!back && S.view !== view) {
+      // Verlauf für die Zurück-Geste: jede Seite höchstens einmal, die zuletzt besuchte oben
+      Back.stack = Back.stack.filter(function (e) { return e.view !== S.view && e.view !== view; });
+      Back.stack.push({ view: S.view, y: window.scrollY });
+      if (Back.stack.length > 8) Back.stack.shift();
+    }
     if (view !== 'flow') S.sel = null;
     S.view = view;
     $$('.view').forEach(function (v) { v.classList.toggle('on', v.dataset.view === view); });
     $$('.nav button').forEach(function (b) { b.classList.toggle('on', b.dataset.view === view); });
     render();
-    window.scrollTo(0, 0);
+    window.scrollTo(0, back ? opts.y || 0 : 0);
+    armBack();
   }
+
+  // ---------------------------------------------------------------- Zurück-Geste (Android/Browser)
+  // Ein einzelner Wächter-Eintrag im Browser-Verlauf fängt „Zurück“ ab. Reihenfolge: offenes Fenster
+  // schließen → Auswahl aufheben → vorherige Seite. Ganz am Anfang (Bibliothek, nichts offen) kommt ein
+  // Hinweis, das nächste „Zurück“ schließt die App wie gewohnt.
+  var Back = { armed: false, stack: [] };
+  function armBack() {
+    if (Back.armed || !window.history || !history.pushState) return;
+    try { history.pushState({ songStudio: 'guard' }, ''); Back.armed = true; } catch (e) {}
+  }
+  /** Schließt die oberste Ebene (Erklärung, Fenster, Teleprompter …) oder hebt die Auswahl auf. */
+  function closeTopLayer() {
+    if (G) { endGesture(); return true; }
+    if (helpPop) { hideHelp(); return true; }
+    if (CL) { closeCalib(); return true; }
+    if (!$('#intro').classList.contains('hidden')) { closeIntro(); return true; }
+    if (S.helpMode) { setHelpMode(false); return true; }
+    if (!$('#sheet').classList.contains('hidden')) { closeSheet(); return true; }
+    if (TR) { tPause(); closeTapper(); return true; }
+    if (!$('#prompter').classList.contains('hidden')) { closePrompter(); return true; }
+    if (S.sel) { S.sel = null; refreshSelection(); return true; }
+    return false;
+  }
+  function handleBack() {
+    if (closeTopLayer()) return true;
+    var prev = Back.stack.pop();
+    if (prev) { go(prev.view, { back: true, y: prev.y }); return true; }
+    if (S.view !== 'library') { go('library', { back: true }); return true; }
+    return false;
+  }
+  try { if (window.history && history.replaceState) history.replaceState({ songStudio: 'root' }, ''); } catch (e) {}
+  window.addEventListener('popstate', function (e) {
+    if (e.state && e.state.songStudio === 'guard') { Back.armed = true; return; }   // „Vorwärts“
+    Back.armed = false;
+    if (handleBack()) armBack();
+    else toast('Nochmal zurück zum Schließen');
+  });
+  // Nach dem Hinweis reicht jede Berührung, damit „Zurück“ wieder in der App bleibt
+  document.addEventListener('pointerdown', armBack, true);
   function render() {
     $('#topTitle').textContent = S.cur ? S.cur.title || 'Ohne Titel' : 'Songtext-Studio';
     if (S.view === 'library') renderLibrary();
@@ -1892,7 +1939,7 @@
       '<button class="btn sm" data-act="offset-beat" data-v="-1" data-help="offset-beat">1 Schlag früher</button><button class="btn sm" data-act="offset-beat" data-v="1" data-help="offset-beat">1 Schlag später</button>' +
       (info && info.offset !== undefined ? '<button class="btn sm" data-act="offset-suggest" data-help="offset-suggest">Erkannten Wert nehmen (' + Math.round(info.offset * 1000) + ' ms)</button>' : '') + '</div>' +
       '<label class="f" style="margin-top:14px" data-help="intro">Dein Text beginnt in Takt</label><div class="numbox"><button class="btn icon" data-act="intro-step" data-v="-1" data-help="intro">−</button>' +
-      '<input type="number" id="intro" min="1" step="1" value="' + ((s.introBars || 0) + 1) + '" inputmode="numeric" data-help="intro">' +
+      '<input type="number" id="introBars" min="1" step="1" value="' + ((s.introBars || 0) + 1) + '" inputmode="numeric" data-help="intro">' +
       '<button class="btn icon" data-act="intro-step" data-v="1" data-help="intro">＋</button></div>' +
       '<p class="muted">Hat der Beat ein Intro, stell hier ein, in welchem Takt du einsetzt.</p>' +
       '</div>';
@@ -3597,24 +3644,14 @@
       case 'libSort': S.settings.sort = t.value; saveSettings(); renderLibList(); break;
       case 'bpm': setBpm(t.value); renderBeat(); break;
       case 'offset': setOffset(Number(t.value) || 0); break;
-      case 'intro': S.cur.introBars = Math.max(0, (Number(t.value) || 1) - 1); touch(S.cur, { noRev: true }); renderBeat(); break;
+      case 'introBars': S.cur.introBars = Math.max(0, (Number(t.value) || 1) - 1); touch(S.cur, { noRev: true }); renderBeat(); break;
       case 'fileAudio': handleAudioFile(t.files[0]); t.value = ''; break;
       case 'fileImport': handleImportFile(t.files[0]); t.value = ''; break;
     }
   });
   document.addEventListener('keydown', function (e) {
     var typing = /^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || '');
-    if (e.key === 'Escape') {
-      if (helpPop) { hideHelp(); return; }
-      if (CL) { closeCalib(); return; }
-      if (!$('#intro').classList.contains('hidden')) { closeIntro(); return; }
-      if (S.helpMode) { setHelpMode(false); return; }
-      if (!$('#sheet').classList.contains('hidden')) closeSheet();
-      else if (TR) { tPause(); closeTapper(); }
-      else if (!$('#prompter').classList.contains('hidden')) closePrompter();
-      else if (S.sel) { S.sel = null; refreshSelection(); }
-      return;
-    }
+    if (e.key === 'Escape') { closeTopLayer(); return; }
     if (typing) return;
     if (TR && (e.code === 'Space' || e.key === 'Enter')) { e.preventDefault(); if (!e.repeat) doTap(); return; }
     if (e.code === 'Space' && S.cur && (S.view === 'flow' || S.view === 'beat' || !$('#prompter').classList.contains('hidden'))) { e.preventDefault(); tToggle(); return; }

@@ -19,6 +19,9 @@ Danach startet sie wie eine App und funktioniert auch ohne Internet.
   auf **?** tippen (Erklär-Modus): Dann erklärt jeder Tipp das Element, statt es auszulösen.
 - Beim ersten Start führt eine kurze **Einführung** durch die App; jede Seite zeigt beim ersten Besuch eine
   Karte „So funktioniert diese Seite“. Beides lässt sich unter **Mehr → Hilfe** wieder aufrufen.
+- **Zurück-Geste / Zurück-Taste** (Android, Browser): schließt zuerst ein offenes Fenster (Menü, Erklärung,
+  Teleprompter, Tap-Aufnahme …), hebt dann eine ausgewählte Silbe auf und springt danach zur vorher besuchten
+  Seite. In der Bibliothek kommt der Hinweis „Nochmal zurück zum Schließen“.
 - **Flow** hat zwei Modi: **Ansehen** (nur lesen, Farben, Raster) und **Bearbeiten** (Werkzeuge).
 - **Silben in den Takt setzen:** im Flow (in jedem Modus) eine Silbe kurz gedrückt halten, bis sie sich
   anhebt, dann auf das Kästchen ziehen. Unten „Hierhin ziehen = aus dem Raster nehmen“. Alternativ: leeres
